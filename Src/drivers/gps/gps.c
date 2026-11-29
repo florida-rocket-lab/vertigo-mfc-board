@@ -280,9 +280,9 @@ void parser(PARSE_GPS_RING *parser_ring, GPS_t *gps_t)
                 longitude_buffer[longitude_count] = parser_ring->buffer[parser_ring->tail];
                 longitude_count++;
                 XOR_checksum ^= parser_ring->buffer[parser_ring->tail];
-                if (latitude_count == 10)
+                if (longitude_count == 10)
                 {
-                    gps_t->longitude = strtod(latitude_buffer, NULL);
+                    gps_t->longitude = strtod(longitude_buffer, NULL);
                     longitude_count = 0;
                     parser_ring->tail = read_next;
                     break;
