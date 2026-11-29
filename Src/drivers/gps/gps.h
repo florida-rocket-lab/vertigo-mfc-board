@@ -1,0 +1,60 @@
+#include "stm32h7xx_hal.h"
+
+#define RECEIVE_BUFFER_SIZE 512
+#define PARSER_BUFFER_SIZE 512
+
+extern UART_HandleTypeDef huart3;
+
+typedef struct
+{
+    uint16_t head;
+    uint16_t tail;
+    uint8_t buffer[RECEIVE_BUFFER_SIZE];
+} RECEIVE_GPS_RING;
+
+typedef struct
+{
+    uint16_t head;
+    uint16_t tail;
+    uint8_t buffer[PARSER_BUFFER_SIZE];
+} PARSE_GPS_RING;
+
+typedef struct
+{
+    uint32_t time;
+    uint32_t position;
+    uint32_t fix;
+    uint32_t course;
+    uint32_t speed;
+} GPS_t;
+
+typedef enum
+{
+    PREINIT,
+    INITIALIZING,
+    ERR_INIT,
+    INITIALIZED,
+    RECEIVING,
+    ERR
+} GPS_STATE;
+
+typedef enum
+{
+    PARSER_IDLE,
+    PARSER_UNKNOWN_SENTENCE_IP,
+    PARSER_GGA,
+    PARSER_RMC
+} PARSER_STATE;
+
+// send PMTK NMEA command to gps, used for configuration.
+// the first arg is a buffer containing the command (max length of 255 bytes)
+// the second arg is the length of the command
+
+HAL_StatusTypeDef gps_send_cmd_dma(uint8_t *cmd, uint8_t length);
+
+// buffer to store received sentence. DMA will be in circular mode, with an interrupt whenever it is idle (suggesting the GPS's burst is finished)
+HAL_StatusTypeDef gps_receive(uint8_t *rx);
+
+HAL_StatusTypeDef GPS_INIT();
+
+void parser(PARSE_GPS_RING *parser_ring, GPS_t gps_t);
