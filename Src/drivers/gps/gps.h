@@ -21,11 +21,15 @@ typedef struct
 
 typedef struct
 {
-    uint32_t time;
-    uint32_t position;
-    uint32_t fix;
-    uint32_t course;
-    uint32_t speed;
+    double time;
+    double latitude;
+    char N_S;
+    double longitude;
+    char E_W;
+    uint8_t fix;
+    uint8_t checksum_equal;
+    double course;
+    double speed;
 } GPS_t;
 
 typedef enum
@@ -57,4 +61,4 @@ HAL_StatusTypeDef gps_receive(uint8_t *rx);
 
 HAL_StatusTypeDef GPS_INIT();
 
-void parser(PARSE_GPS_RING *parser_ring, GPS_t gps_t);
+void parser(PARSE_GPS_RING *parser_ring, GPS_t *gps_t);
