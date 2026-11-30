@@ -163,8 +163,12 @@ void parser(PARSE_GPS_RING *parser_ring, GPS_t *gps_t)
     static uint8_t checksum_field = 0; // flag to see if we are in the checksum
     static uint8_t checksum_count = 0;
 
-    static uint8_t set_speed = 0;
-    static uint8_t set_course = 0; // these two are flags, because these fields are variable length, so I cannot just track how many digits have been parsed over in their field. a flag needs to be set for them.
+    static uint8_t speed[10] = {'\0'};
+    static uint8_t course[10] = {'\0'}; // these buffers are 10 digits because im assuming that these fields wont be longer than 10 digits. initialized all to null terminator, because you don't know where the string will end
+    static uint8_t speed_count = 0;
+    static uint8_t course_count = 0;
+    static uint8_t set_speed = 0;  // flag to determine if we have measured the speed over ground yet
+    static uint8_t set_course = 0; // same as above, but for course
 
     while (parser_ring->tail != parser_ring->head)
     {
@@ -363,56 +367,41 @@ void parser(PARSE_GPS_RING *parser_ring, GPS_t *gps_t)
                 break;
             }
 
-            if ((field_count == 8) && (set_speed == 0)) // speed over ground. variable length field, cannot rely on known-width buffers.
+            if ((field_count == 8)) // speed over ground. variable length field, cannot rely on known-width buffers. so, we will only fill the info into the gps_t struct when we are in the NEXT field, since that way we know we have all the digits the gps has outputted for this field.
             {
-                uint8_t size = 0;
-                for (uint8_t i = 0; i < 11; i++) // count ahead in the buffer to find the next comma. can't be too many digits, right? will go up to 10 bytes ahead of tail
-                {
-                    uint16_t future_index = (parser_ring->tail + i) & (PARSER_BUFFER_SIZE - 1); // apparently using bitwise & is faster than modular arithmetic for wrap around, according to gemini. i am not familiar with either, so i'm taking its word for it.
-                    if (parser_ring->buffer[future_index] == ',')
-                    {
-                        size = i;
-                        break; // find the nearest comma, break out of the for loop.
-                    }
-                }
-
-                uint8_t speed_buffer[size + 1];
-                speed_buffer[size] = '\0'; // fill in buffer with the speed data. will be used to convert to number
-                for (uint8_t i = 0; i < size; i++)
-                {
-                    uint16_t write_index = (parser_ring->tail + i) & (PARSER_BUFFER_SIZE - 1);
-                    speed_buffer[i] = parser_ring->buffer[write_index];
-                }
-
-                gps_t->speed = strtod(speed_buffer, NULL);
-                set_speed = 1;
+                speed[speed_count] = parser_ring->buffer[parser_ring->tail];
+                XOR_checksum ^= parser_ring->buffer[parser_ring->tail];
+                speed_count++;
                 parser_ring->tail = read_next;
                 break;
             }
 
-            if ((field_count == 9) && (set_course == 0))
+            if ((field_count == 9) && (set_speed == 0)) // when we are in this field, we know all the speed info is filled in, so we can put it into gps_t struct now
             {
-                uint8_t size = 0;
-                for (uint8_t i = 0; i < 11; i++) // count ahead in the buffer to find the next comma. can't be too many digits, right? will go up to 10 bytes ahead of tail
-                {
-                    uint16_t future_index = (parser_ring->tail + i) & (PARSER_BUFFER_SIZE - 1); // apparently using bitwise & is faster than modular arithmetic for wrap around, according to gemini. i am not familiar with either, so i'm taking its word for it.
-                    if (parser_ring->buffer[future_index] == ',')
-                    {
-                        size = i;
-                        break; // find the nearest comma, break out of the for loop.
-                    }
-                }
+                course[course_count] = parser_ring->buffer[parser_ring->tail];
+                course_count++;
+                gps_t->speed = strtod(speed, NULL);
+                speed_count = 0;
+                set_speed == 1;
+                XOR_checksum ^= parser_ring->buffer[parser_ring->tail];
+                parser_ring->tail = read_next;
+                break;
+            }
+            else if ((field_count == 9) && (set_speed == 1))
+            {
+                course[course_count] = parser_ring->buffer[parser_ring->tail];
+                course_count++;
+                XOR_checksum ^= parser_ring->buffer[parser_ring->tail];
+                parser_ring->tail = read_next;
+                break;
+            }
 
-                uint8_t course_buffer[size + 1];
-                course_buffer[size] = '\0'; // fill in buffer with the speed data. will be used to convert to number
-                for (uint8_t i = 0; i < size; i++)
-                {
-                    uint16_t write_index = (parser_ring->tail + i) & (PARSER_BUFFER_SIZE - 1);
-                    course_buffer[i] = parser_ring->buffer[write_index];
-                }
-
-                gps_t->course = strtod(course_buffer, NULL);
+            if ((field_count == 10) && (set_course == 0)) // when we are in this field, we know all the course info is filled in, so we can put it into gps_t struct now
+            {
+                gps_t->course = strtod(course, NULL);
+                course_count = 0;
                 set_course = 1;
+                XOR_checksum ^= parser_ring->buffer[parser_ring->tail];
                 parser_ring->tail = read_next;
                 break;
             }
