@@ -1,20 +1,20 @@
 /* USER CODE BEGIN Header */
 /**
-  ******************************************************************************
-  * @file           : main.c
-  * @brief          : Main program body
-  ******************************************************************************
-  * @attention
-  *
-  * Copyright (c) 2026 STMicroelectronics.
-  * All rights reserved.
-  *
-  * This software is licensed under terms that can be found in the LICENSE file
-  * in the root directory of this software component.
-  * If no LICENSE file comes with this software, it is provided AS-IS.
-  *
-  ******************************************************************************
-  */
+ ******************************************************************************
+ * @file           : main.c
+ * @brief          : Main program body
+ ******************************************************************************
+ * @attention
+ *
+ * Copyright (c) 2026 STMicroelectronics.
+ * All rights reserved.
+ *
+ * This software is licensed under terms that can be found in the LICENSE file
+ * in the root directory of this software component.
+ * If no LICENSE file comes with this software, it is provided AS-IS.
+ *
+ ******************************************************************************
+ */
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
@@ -24,6 +24,8 @@
 /* USER CODE BEGIN Includes */
 #include <stdio.h>
 #include "usbd_cdc_if.h"
+#include "usbd_cdc.h"
+#include <errno.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -44,7 +46,7 @@
 /* Private variables ---------------------------------------------------------*/
 
 /* USER CODE BEGIN PV */
-
+extern USBD_HandleTypeDef hUsbDeviceFS;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -59,23 +61,70 @@ static void MX_GPIO_Init(void);
 /* USER CODE BEGIN 0 */
 int _write(int file, char *ptr, int len)
 {
-    (void)file;
+  (void)file;
 
-    if (len <= 0)
-        return 0;
+  if (len <= 0)
+    return 0;
 
-    if (len > UINT16_MAX)
-        return -1;
+  if (len > UINT16_MAX)
+  {
+    errno = EINVAL;
+    return -1;
+  }
 
-    uint8_t result = CDC_Transmit_FS((uint8_t *)ptr,
-                                     (uint16_t)len);
+  uint32_t start = HAL_GetTick();
+  const uint32_t timeout = 1000;
 
-    if (result == USBD_OK)
+  uint8_t result;
+
+  // Wait until the USB peripheral is available
+  do
+  {
+    result = CDC_Transmit_FS(
+        (uint8_t *)ptr,
+        (uint16_t)len);
+
+    if (result == USBD_BUSY)
     {
-        return len;
+      if (HAL_GetTick() - start >= timeout)
+      {
+        errno = ETIMEDOUT;
+        return -1;
+      }
     }
 
+  } while (result == USBD_BUSY);
+
+  if (result != USBD_OK)
+  {
+    errno = EIO;
     return -1;
+  }
+
+  // Wait until the transmission is complete
+  while (1)
+  {
+    USBD_CDC_HandleTypeDef *hcdc =
+        (USBD_CDC_HandleTypeDef *)
+            hUsbDeviceFS.pClassData;
+
+    if (hcdc == NULL)
+    {
+      errno = EIO;
+      return -1;
+    }
+
+    if (hcdc->TxState == 0)
+      break;
+
+    if (HAL_GetTick() - start >= timeout)
+    {
+      errno = ETIMEDOUT;
+      return -1;
+    }
+  }
+
+  return len;
 }
 /* USER CODE END 0 */
 
