@@ -2,5 +2,12 @@
     "editor.formatOnSave": true,
     "[cpp]": {
         "editor.defaultFormatter": "ms-vscode.cpptools"
+    },
+    "files.associations": {
+        "usb_device.h": "c",
+        "usbd_cdc_if.h": "c",
+        "sd_card.h": "c",
+        "stdio.h": "c",
+        "fatfs.h": "c"
     }
 }
