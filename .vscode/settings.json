@@ -1,3 +1,6 @@
 {
-    "cmake.sourceDirectory": "C:/Users/janav/Projects/vertigo-daq-board/Drivers/CMSIS/NN"
+    "editor.formatOnSave": true,
+    "[cpp]": {
+        "editor.defaultFormatter": "ms-vscode.cpptools"
+    }
 }
