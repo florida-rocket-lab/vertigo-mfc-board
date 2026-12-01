@@ -27,7 +27,7 @@ extern "C" {
 #endif
 
 /* Includes ------------------------------------------------------------------*/
-#include "stm32h7xx_hal.h"
+#include "stm32h5xx_hal.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
@@ -49,6 +49,8 @@ extern "C" {
 
 /* USER CODE END EM */
 
+void HAL_TIM_MspPostInit(TIM_HandleTypeDef *htim);
+
 /* Exported functions prototypes ---------------------------------------------*/
 void Error_Handler(void);
 
@@ -57,6 +59,14 @@ void Error_Handler(void);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
+#define CS1_Pin GPIO_PIN_13
+#define CS1_GPIO_Port GPIOF
+#define CS2_Pin GPIO_PIN_14
+#define CS2_GPIO_Port GPIOF
+#define CS3_Pin GPIO_PIN_15
+#define CS3_GPIO_Port GPIOF
+#define CS4_Pin GPIO_PIN_0
+#define CS4_GPIO_Port GPIOG
 
 /* USER CODE BEGIN Private defines */
 
