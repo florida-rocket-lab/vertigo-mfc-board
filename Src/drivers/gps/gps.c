@@ -9,7 +9,7 @@
 #define PARSER_BUFFER_SIZE 512
 
 // will all get modified by callbacks
-volatile RECEIVE_GPS_RING receiver_ring = {0, 0, {0}};
+RECEIVE_GPS_RING receiver_ring = {0, 0, {0}};
 volatile PARSE_GPS_RING parser_ring = {0, 0, {0}};
 volatile GPS_STATE gps_state = PREINIT;
 // all needed by parser
@@ -143,28 +143,28 @@ void parser(PARSE_GPS_RING *parser_ring, GPS_t *gps_t)
     static uint8_t field_count = 1;
     static uint32_t XOR_checksum = 0;
 
-    static uint8_t identifier_buffer[6];
+    static char identifier_buffer[6];
     static uint8_t identifier_count = 0;
 
-    static uint8_t utc_buffer[11];
+    static char utc_buffer[11];
     utc_buffer[10] = '\0'; // utc field has 10 characters plus one for null terminator
     static uint8_t utc_count = 0;
 
-    static uint8_t latitude_buffer[10];
+    static char latitude_buffer[10];
     latitude_buffer[9] = '\0'; // lat field has 9 characters plus one for null terminator
     static uint8_t latitude_count = 0;
 
-    static uint8_t longitude_buffer[11];
+    static char longitude_buffer[11];
     longitude_buffer[10] = '\0'; // long field has 10 characters plus one for null terminator
     static uint8_t longitude_count = 0;
 
-    static uint8_t checksum_buffer[3];
+    static char checksum_buffer[3];
     checksum_buffer[2] = '\0';         // 8-bit hex plus null terminator
     static uint8_t checksum_field = 0; // flag to see if we are in the checksum
     static uint8_t checksum_count = 0;
 
-    static uint8_t speed[10] = {'\0'};
-    static uint8_t course[10] = {'\0'}; // these buffers are 10 digits because im assuming that these fields wont be longer than 10 digits. initialized all to null terminator, because you don't know where the string will end
+    static char speed[10] = {'\0'};
+    static char course[10] = {'\0'}; // these buffers are 10 digits because im assuming that these fields wont be longer than 10 digits. initialized all to null terminator, because you don't know where the string will end
     static uint8_t speed_count = 0;
     static uint8_t course_count = 0;
     static uint8_t set_speed = 0;  // flag to determine if we have measured the speed over ground yet
@@ -305,7 +305,7 @@ void parser(PARSE_GPS_RING *parser_ring, GPS_t *gps_t)
 
             if (field_count == 7) // position fix indicator
             {
-                uint8_t fix[2];
+                char fix[2];
                 fix[1] = '\0';
                 fix[0] = parser_ring->buffer[parser_ring->tail];
                 XOR_checksum ^= parser_ring->buffer[parser_ring->tail];
@@ -382,7 +382,7 @@ void parser(PARSE_GPS_RING *parser_ring, GPS_t *gps_t)
                 course_count++;
                 gps_t->speed = strtod(speed, NULL);
                 speed_count = 0;
-                set_speed == 1;
+                set_speed = 1;
                 XOR_checksum ^= parser_ring->buffer[parser_ring->tail];
                 parser_ring->tail = read_next;
                 break;
