@@ -26,6 +26,7 @@
 #include "usbd_cdc_if.h"
 #include "usbd_cdc.h"
 #include <errno.h>
+#include <scheduler/scheduler.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -136,7 +137,8 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
-
+  scheduler_init();
+  run_scheduler();
   /* USER CODE END 1 */
 
   /* MPU Configuration--------------------------------------------------------*/
