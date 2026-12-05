@@ -28,6 +28,8 @@ static uint8_t cmd3[] = "$PMTK220,100*2F\r\n";
 GPS_STATE GPS_INIT()
 {
 
+    uint32_t tick = HAL_GetTick();
+
     gps_state = SENT_OUTPUT_COMMAND;
 
     // get to listening as soon as possible! don't want an overrun error in the uart registers
@@ -55,9 +57,16 @@ GPS_STATE GPS_INIT()
         printf("Error Code: %lu\n", huart3.ErrorCode);
         printf("GState: %lu\n", huart3.gState);
         printf("RXState: %lu\n", huart3.RxState);
+
         switch (gps_state)
         {
         case CHANGED_UART_BAUD:
+            if (gps_receive(receiver_ring.buffer) != HAL_OK)
+            {
+                gps_state = ERR_INIT_BAUD_HAL;
+                return gps_state;
+            }
+
             if (gps_send_cmd_dma(cmd3, sizeof(cmd3) - 1) != HAL_OK)
             {
                 gps_state = ERR_INIT_HZ_HAL;
@@ -70,6 +79,11 @@ GPS_STATE GPS_INIT()
             }
         default:
             uninitialized_parser(&parser_ring);
+            break;
+        }
+
+        if ((HAL_GetTick() - tick) >= 5000)
+        {
             break;
         }
     }
@@ -102,9 +116,11 @@ void HAL_UART_AbortCpltCallback(UART_HandleTypeDef *huart)
 
     if (huart == &huart3)
     {
-        // much simpler than deinit, and reinit usart. disable usart, set baud rate, reenable, and voila.
+        // much simpler than deinit, and reinit usart: disable usart (otherwise a baud rate edit won't persist across transfers);
         huart->Instance->CR1 &= ~(USART_CR1_UE);
-        huart->Instance->BRR = UART_DIV_SAMPLING16(75000000U, 115200U, UART_PRESCALER_DIV1);
+        // set correct divider value in BRR register, used to calculate baud rate, whose formula is on reference manual. its 651 in our case;
+        huart->Instance->BRR = 0x28B;
+        // re-enable usart peripheral, now at the higher baud rate.
         huart->Instance->CR1 |= USART_CR1_UE;
         gps_state = CHANGED_UART_BAUD;
     }
@@ -113,22 +129,23 @@ void HAL_UART_AbortCpltCallback(UART_HandleTypeDef *huart)
               the HAL_UART_AbortCpltCallback can be implemented in the user file.
      */
 }
-void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
-{
-    /* Prevent unused argument(s) compilation warning */
-    UNUSED(huart);
-    if (huart == &huart3)
-    {
-        if (gps_receive(receiver_ring.buffer) != HAL_OK)
-        {
-            gps_state = ERR;
-        }
-    }
 
-    /* NOTE : This function should not be modified, when the callback is needed,
-              the HAL_UART_ErrorCallback can be implemented in the user file.
-     */
-}
+// void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
+//{
+//     /* Prevent unused argument(s) compilation warning */
+// UNUSED(huart);
+// if (huart == &huart3)
+//{
+//     if (gps_receive(receiver_ring.buffer) != HAL_OK)
+//     {
+//         gps_state = ERR;
+//     }
+// }
+//
+///* NOTE : This function should not be modified, when the callback is needed,
+//          the HAL_UART_ErrorCallback can be implemented in the user file.
+// */
+//}
 
 void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
 {
@@ -139,24 +156,14 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
     if (huart == &huart3)
     {
 
-        receiver_ring.head = (Size >= RECEIVE_BUFFER_SIZE) ? 0 : Size;
+        receiver_ring.head = Size & (RECEIVE_BUFFER_SIZE - 1);
 
         // if line is idle, copy what has been received into another ring buffer to parse the data
 
         while (receiver_ring.tail != receiver_ring.head)
         {
-            uint16_t receiver_read_next = receiver_ring.tail + 1;
-            uint16_t parser_write_next = parser_ring.head + 1;
-
-            // handle wrap around
-            if (receiver_read_next >= RECEIVE_BUFFER_SIZE)
-            {
-                receiver_read_next = 0;
-            }
-            if (parser_write_next >= PARSER_BUFFER_SIZE)
-            {
-                parser_write_next = 0;
-            }
+            uint16_t receiver_read_next = (receiver_ring.tail + 1) & (RECEIVE_BUFFER_SIZE - 1);
+            uint16_t parser_write_next = (parser_ring.head + 1) & (RECEIVE_BUFFER_SIZE - 1);
 
             // handle parser buffer being full, discard newest. a race condition would mess parsing up, and cause invalid data to be stored
             // in gps struct. ensure proper calculations, and to avoid losing packets, run parser as much as possible. i will have it to
@@ -224,8 +231,8 @@ void initialized_parser(volatile PARSE_GPS_RING *parser_ring, GPS_t *gps_t)
     while (parser_ring->tail != parser_ring->head)
     {
 
-        // printf("%c\n", parser_ring->buffer[parser_ring->tail]);
-        // printf("Parser State: %d\n", parser_state);
+        printf("%c\n", parser_ring->buffer[parser_ring->tail]);
+        printf("Parser State: %d\n", parser_state);
         // handle wrap around
         uint16_t read_next = (parser_ring->tail + 1) & (PARSER_BUFFER_SIZE - 1);
         switch (parser_state)
@@ -536,7 +543,6 @@ void uninitialized_parser(volatile PARSE_GPS_RING *parser_ring)
     static uint8_t PARSING_RESPONSE = 0;
     while (parser_ring->tail != parser_ring->head)
     {
-        printf("COPY\n");
         uint16_t read_next = (parser_ring->tail + 1) & (PARSER_BUFFER_SIZE - 1);
 
         switch (gps_state)
