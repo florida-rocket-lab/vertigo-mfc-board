@@ -47,6 +47,7 @@ typedef enum
     ERR_INIT_HZ,
     ERR_INIT_HZ_HAL,
     ERR_INIT_HZ_ACK,
+    ERR,
     INITIALIZED
 } GPS_STATE;
 
@@ -65,11 +66,11 @@ typedef enum
 HAL_StatusTypeDef gps_send_cmd_dma(uint8_t *cmd, uint8_t length);
 
 // buffer to store received sentence. DMA will be in circular mode, with an interrupt whenever it is idle (suggesting the GPS's burst is finished)
-HAL_StatusTypeDef gps_receive(uint8_t *rx);
+HAL_StatusTypeDef gps_receive(volatile uint8_t *rx);
 
-HAL_StatusTypeDef GPS_INIT();
+GPS_STATE GPS_INIT();
 
-void initialized_parser(PARSE_GPS_RING *parser_ring, GPS_t *gps_t);
-void uninitialized_parser(PARSE_GPS_RING *parser_ring);
+void initialized_parser(volatile PARSE_GPS_RING *parser_ring, GPS_t *gps_t);
+void uninitialized_parser(volatile PARSE_GPS_RING *parser_ring);
 
 void print_gps(GPS_t *gps_t);

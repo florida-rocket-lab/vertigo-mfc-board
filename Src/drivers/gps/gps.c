@@ -25,7 +25,7 @@ static uint8_t cmd2[] = "$PMTK251,115200*3B\r\n";
 // set update rate to 10hz
 static uint8_t cmd3[] = "$PMTK220,100*2F\r\n";
 
-HAL_StatusTypeDef GPS_INIT()
+GPS_STATE GPS_INIT()
 {
 
     gps_state = SENT_OUTPUT_COMMAND;
@@ -35,7 +35,7 @@ HAL_StatusTypeDef GPS_INIT()
     if (gps_receive(receiver_ring.buffer) != HAL_OK)
     {
         gps_state = ERR_INIT_OUTPUT_HAL;
-        return HAL_ERROR;
+        return gps_state;
     }
 
     //-1 to avoid sending the string null terminator over. the init function sets the state machine to initializing, further initialization
@@ -46,29 +46,47 @@ HAL_StatusTypeDef GPS_INIT()
     if (gps_send_cmd_dma(cmd1, sizeof(cmd1) - 1) != HAL_OK)
     {
         gps_state = ERR_INIT_OUTPUT_HAL;
-        return HAL_ERROR;
+        return gps_state;
     }
 
     while (gps_state != INITIALIZED)
     {
-        uninitialized_parser(&parser_ring);
+        printf("State: %d\n", gps_state);
+        printf("Error Code: %lu\n", huart3.ErrorCode);
+        printf("GState: %lu\n", huart3.gState);
+        printf("RXState: %lu\n", huart3.RxState);
+        switch (gps_state)
+        {
+        case CHANGED_UART_BAUD:
+            if (gps_send_cmd_dma(cmd3, sizeof(cmd3) - 1) != HAL_OK)
+            {
+                gps_state = ERR_INIT_HZ_HAL;
+                return gps_state;
+            }
+            else
+            {
+                gps_state = SENT_HZ_COMMAND;
+                break;
+            }
+        default:
+            uninitialized_parser(&parser_ring);
+            break;
+        }
     }
 
-    return HAL_OK;
+    return gps_state;
 }
 
-// i have added all scenarios of the gps state here in case we realize there are other things we need to write to the gps
+// the only time we care about this callback is when we are changing the baud rate.
 void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)
 {
     /* Prevent unused argument(s) compilation warning */
     UNUSED(huart);
     if (huart == &huart3)
     {
-        switch (gps_state)
+        if (gps_state == SENDING_BAUD_COMMAND)
         {
-        case SENDING_BAUD_COMMAND:
             HAL_UART_Abort_IT(huart);
-            break;
         }
     }
 
@@ -84,11 +102,31 @@ void HAL_UART_AbortCpltCallback(UART_HandleTypeDef *huart)
 
     if (huart == &huart3)
     {
+        // much simpler than deinit, and reinit usart. disable usart, set baud rate, reenable, and voila.
+        huart->Instance->CR1 &= ~(USART_CR1_UE);
+        huart->Instance->BRR = UART_DIV_SAMPLING16(75000000U, 115200U, UART_PRESCALER_DIV1);
+        huart->Instance->CR1 |= USART_CR1_UE;
         gps_state = CHANGED_UART_BAUD;
     }
 
     /* NOTE : This function should not be modified, when the callback is needed,
               the HAL_UART_AbortCpltCallback can be implemented in the user file.
+     */
+}
+void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
+{
+    /* Prevent unused argument(s) compilation warning */
+    UNUSED(huart);
+    if (huart == &huart3)
+    {
+        if (gps_receive(receiver_ring.buffer) != HAL_OK)
+        {
+            gps_state = ERR;
+        }
+    }
+
+    /* NOTE : This function should not be modified, when the callback is needed,
+              the HAL_UART_ErrorCallback can be implemented in the user file.
      */
 }
 
@@ -100,6 +138,7 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
 
     if (huart == &huart3)
     {
+
         receiver_ring.head = (Size >= RECEIVE_BUFFER_SIZE) ? 0 : Size;
 
         // if line is idle, copy what has been received into another ring buffer to parse the data
@@ -149,34 +188,34 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
 // up where it left off, in the case of an incomplete sentence rolling through. the parser will only run if tail != head of the parser ring.
 // the gps_t struct will only fill if it has a fix. because if it doesn't have a fix, no valid data is coming through anyways. so what's the point.
 // FIELDS TO ADD: MSL ALTITUDE AND ITS UNITS.
-void initialized_parser(PARSE_GPS_RING *parser_ring, GPS_t *gps_t)
+void initialized_parser(volatile PARSE_GPS_RING *parser_ring, GPS_t *gps_t)
 {
 
     static uint8_t field_count = 1;
     static uint8_t XOR_checksum = 0;
 
-    static uint8_t identifier_buffer[6];
+    static char identifier_buffer[6];
     static uint8_t identifier_count = 0;
 
-    static uint8_t utc_buffer[11];
+    static char utc_buffer[11];
     utc_buffer[10] = '\0'; // utc field has 10 characters plus one for null terminator
     static uint8_t utc_count = 0;
 
-    static uint8_t latitude_buffer[10];
+    static char latitude_buffer[10];
     latitude_buffer[9] = '\0'; // lat field has 9 characters plus one for null terminator
     static uint8_t latitude_count = 0;
 
-    static uint8_t longitude_buffer[11];
+    static char longitude_buffer[11];
     longitude_buffer[10] = '\0'; // long field has 10 characters plus one for null terminator
     static uint8_t longitude_count = 0;
 
-    static uint8_t checksum_buffer[3];
+    static char checksum_buffer[3];
     checksum_buffer[2] = '\0';         // 8-bit hex plus null terminator
     static uint8_t checksum_field = 0; // flag to see if we are in the checksum
     static uint8_t checksum_count = 0;
 
-    static uint8_t speed[10] = {'\0'};
-    static uint8_t course[10] = {'\0'}; // these buffers are 10 digits because im assuming that these fields wont be longer than 10 digits. initialized all to null terminator, because you don't know where the string will end
+    static char speed[10] = {'\0'};
+    static char course[10] = {'\0'}; // these buffers are 10 digits because im assuming that these fields wont be longer than 10 digits. initialized all to null terminator, because you don't know where the string will end
     static uint8_t speed_count = 0;
     static uint8_t course_count = 0;
     static uint8_t set_speed = 0;  // flag to determine if we have measured the speed over ground yet
@@ -184,6 +223,7 @@ void initialized_parser(PARSE_GPS_RING *parser_ring, GPS_t *gps_t)
 
     while (parser_ring->tail != parser_ring->head)
     {
+
         // printf("%c\n", parser_ring->buffer[parser_ring->tail]);
         // printf("Parser State: %d\n", parser_state);
         // handle wrap around
@@ -489,156 +529,122 @@ void initialized_parser(PARSE_GPS_RING *parser_ring, GPS_t *gps_t)
     }
 }
 
-void uninitialized_parser(PARSE_GPS_RING *parser_ring)
+void uninitialized_parser(volatile PARSE_GPS_RING *parser_ring)
 {
     static uint8_t RESPONSE[18] = {0};
     static uint8_t RESPONSE_COUNT = 0;
     static uint8_t PARSING_RESPONSE = 0;
-
     while (parser_ring->tail != parser_ring->head)
     {
-        printf("State: %d\n", gps_state);
+        printf("COPY\n");
         uint16_t read_next = (parser_ring->tail + 1) & (PARSER_BUFFER_SIZE - 1);
 
-        if (gps_state != INITIALIZED)
+        switch (gps_state)
         {
-            switch (gps_state)
+        case SENT_OUTPUT_COMMAND:
+            if (PARSING_RESPONSE == 0)
             {
-            case SENT_OUTPUT_COMMAND:
-                if (PARSING_RESPONSE == 0)
+                if (parser_ring->buffer[parser_ring->tail] == 'P')
                 {
-                    if (parser_ring->buffer[parser_ring->tail] == 'P')
-                    {
-                        RESPONSE[RESPONSE_COUNT] = parser_ring->buffer[parser_ring->tail];
-                        RESPONSE_COUNT++;
-                        PARSING_RESPONSE = 1;
-                        parser_ring->tail = read_next;
-                        continue;
-                    }
-                    else
-                    {
-                        parser_ring->tail = read_next;
-                        continue;
-                    }
-                }
-
-                if (PARSING_RESPONSE == 1)
-                {
-                    if ((parser_ring->buffer[parser_ring->tail] != 'M') && (RESPONSE_COUNT == 1))
-                    {
-                        RESPONSE_COUNT = 0;
-                        PARSING_RESPONSE = 0;
-                        parser_ring->tail = read_next;
-                        continue;
-                    }
                     RESPONSE[RESPONSE_COUNT] = parser_ring->buffer[parser_ring->tail];
                     RESPONSE_COUNT++;
-                    if (RESPONSE_COUNT == 18)
-                    {
-                        if (RESPONSE[12] == '3')
-                        {
-                            if (gps_send_cmd_dma(cmd2, sizeof(cmd2) - 1) != HAL_OK)
-                            {
-                                gps_state = ERR_INIT_BAUD_HAL;
-                            }
-                            else
-                            {
-                                gps_state = SENDING_BAUD_COMMAND;
-                                RESPONSE_COUNT = 0;
-                                PARSING_RESPONSE = 0;
-                            }
-                        }
-                        else
-                        {
-                            gps_state = ERR_INIT_OUTPUT_ACK;
-                        }
-                    }
+                    PARSING_RESPONSE = 1;
                     parser_ring->tail = read_next;
                     continue;
                 }
-
-                /* case SENT_BAUD_COMMAND:
-
-                   if (HAL_UART_DeInit(&huart3) != HAL_OK)
-                   {
-                       gps_state = ERR_INIT_CHANGED_UART;
-                       parser_ring->tail = read_next;
-                       continue;
-                   }
-                   huart3.Init.BaudRate = 115200;
-                   if (HAL_UART_Init(&huart3) != HAL_OK)
-                   {
-                       gps_state = ERR_INIT_CHANGED_UART;
-                       parser_ring->tail = read_next;
-                       continue;
-                   }
-                   if (gps_receive(receiver_ring.buffer) != HAL_OK)
-                   {
-                       gps_state = ERR_INIT_CHANGED_UART;
-                       parser_ring->tail = read_next;
-                       continue;
-                   }
-                   if (gps_send_cmd_dma(cmd3, sizeof(cmd3) - 1) != HAL_OK)
-                   {
-                       gps_state = ERR_INIT_HZ_HAL;
-                       parser_ring->tail = read_next;
-                       continue;
-                   }
-                   else
-                   {
-                       gps_state = SENT_HZ_COMMAND;
-                       parser_ring->tail = read_next;
-                       continue;
-                   } */
-
-            case SENT_HZ_COMMAND:
-                if (PARSING_RESPONSE == 0)
+                else
                 {
-                    if (parser_ring->buffer[parser_ring->tail] == 'P')
-                    {
-                        RESPONSE[RESPONSE_COUNT] = parser_ring->buffer[parser_ring->tail];
-                        RESPONSE_COUNT++;
-                        PARSING_RESPONSE = 1;
-                        parser_ring->tail = read_next;
-                        continue;
-                    }
-                    else
-                    {
-                        parser_ring->tail = read_next;
-                        continue;
-                    }
-                }
-
-                if (PARSING_RESPONSE == 1)
-                {
-                    if ((parser_ring->buffer[parser_ring->tail] != 'M') && (RESPONSE_COUNT == 1))
-                    {
-                        RESPONSE_COUNT = 0;
-                        PARSING_RESPONSE = 0;
-                        parser_ring->tail = read_next;
-                        continue;
-                    }
-                    RESPONSE[RESPONSE_COUNT] = parser_ring->buffer[parser_ring->tail];
-                    RESPONSE_COUNT++;
-                    if (RESPONSE_COUNT == 18)
-                    {
-                        if (RESPONSE[12] == '3')
-                        {
-                            gps_state = INITIALIZED;
-                            RESPONSE_COUNT = 0;
-                            PARSING_RESPONSE = 0;
-                        }
-                        else
-                        {
-                            gps_state = ERR_INIT_HZ_ACK;
-                            RESPONSE_COUNT = 0;
-                            PARSING_RESPONSE = 0;
-                        }
-                    }
                     parser_ring->tail = read_next;
                     continue;
                 }
             }
+
+            if (PARSING_RESPONSE == 1)
+            {
+                if ((parser_ring->buffer[parser_ring->tail] != 'M') && (RESPONSE_COUNT == 1))
+                {
+                    RESPONSE_COUNT = 0;
+                    PARSING_RESPONSE = 0;
+                    parser_ring->tail = read_next;
+                    continue;
+                }
+                RESPONSE[RESPONSE_COUNT] = parser_ring->buffer[parser_ring->tail];
+                RESPONSE_COUNT++;
+                if (RESPONSE_COUNT == 18)
+                {
+                    if (RESPONSE[12] == '3')
+                    {
+                        if (gps_send_cmd_dma(cmd2, sizeof(cmd2) - 1) != HAL_OK)
+                        {
+                            gps_state = ERR_INIT_BAUD_HAL;
+                        }
+                        else
+                        {
+                            gps_state = SENDING_BAUD_COMMAND;
+                            RESPONSE_COUNT = 0;
+                            PARSING_RESPONSE = 0;
+                        }
+                    }
+                    else
+                    {
+                        gps_state = ERR_INIT_OUTPUT_ACK;
+                    }
+                }
+                parser_ring->tail = read_next;
+                continue;
+            }
+
+        case SENT_HZ_COMMAND:
+            if (PARSING_RESPONSE == 0)
+            {
+                if (parser_ring->buffer[parser_ring->tail] == 'P')
+                {
+                    RESPONSE[RESPONSE_COUNT] = parser_ring->buffer[parser_ring->tail];
+                    RESPONSE_COUNT++;
+                    PARSING_RESPONSE = 1;
+                    parser_ring->tail = read_next;
+                    continue;
+                }
+                else
+                {
+                    parser_ring->tail = read_next;
+                    continue;
+                }
+            }
+
+            if (PARSING_RESPONSE == 1)
+            {
+                if ((parser_ring->buffer[parser_ring->tail] != 'M') && (RESPONSE_COUNT == 1))
+                {
+                    RESPONSE_COUNT = 0;
+                    PARSING_RESPONSE = 0;
+                    parser_ring->tail = read_next;
+                    continue;
+                }
+                RESPONSE[RESPONSE_COUNT] = parser_ring->buffer[parser_ring->tail];
+                RESPONSE_COUNT++;
+                if (RESPONSE_COUNT == 18)
+                {
+                    if (RESPONSE[12] == '3')
+                    {
+                        gps_state = INITIALIZED;
+                        RESPONSE_COUNT = 0;
+                        PARSING_RESPONSE = 0;
+                    }
+                    else
+                    {
+                        gps_state = ERR_INIT_HZ_ACK;
+                        RESPONSE_COUNT = 0;
+                        PARSING_RESPONSE = 0;
+                    }
+                }
+                parser_ring->tail = read_next;
+                continue;
+            }
+
+        default:
+            parser_ring->tail = read_next;
+            continue;
         }
     }
 }
@@ -662,142 +668,7 @@ HAL_StatusTypeDef gps_send_cmd_dma(uint8_t *cmd, uint8_t length)
     return HAL_UART_Transmit_DMA(&huart3, cmd, length);
 }
 
-HAL_StatusTypeDef gps_receive(uint8_t *rx)
+HAL_StatusTypeDef gps_receive(volatile uint8_t *rx)
 {
-    return HAL_UARTEx_ReceiveToIdle_DMA(&huart3, rx, RECEIVE_BUFFER_SIZE);
+    return HAL_UARTEx_ReceiveToIdle_DMA(&huart3, (uint8_t *)rx, RECEIVE_BUFFER_SIZE);
 }
-
-/* if (gps_state != INITIALIZED)
-        {
-            switch (gps_state)
-            {
-            case SENT_OUTPUT_COMMAND:
-                if (PARSING_RESPONSE == 0)
-                {
-                    if (parser_ring->buffer[parser_ring->tail] == 'P')
-                    {
-                        RESPONSE[RESPONSE_COUNT] = parser_ring->buffer[parser_ring->tail];
-                        RESPONSE_COUNT++;
-                        PARSING_RESPONSE = 1;
-                        parser_ring->tail = read_next;
-                        continue;
-                    }
-                    else
-                    {
-                        parser_ring->tail = read_next;
-                        continue;
-                    }
-                }
-
-                if (PARSING_RESPONSE == 1)
-                {
-                    if ((parser_ring->buffer[parser_ring->tail] != 'M') && (RESPONSE_COUNT == 1))
-                    {
-                        RESPONSE_COUNT = 0;
-                        PARSING_RESPONSE = 0;
-                        parser_ring->tail = read_next;
-                        continue;
-                    }
-                    RESPONSE[RESPONSE_COUNT] = parser_ring->buffer[parser_ring->tail];
-                    RESPONSE_COUNT++;
-                    if (RESPONSE_COUNT == 18)
-                    {
-                        if (RESPONSE[12] == 3)
-                        {
-                            if (gps_send_cmd_dma(cmd2, sizeof(cmd2) - 1) != HAL_OK)
-                            {
-                                gps_state = ERR_INIT;
-                            }
-                            else
-                            {
-                                gps_state = SENT_BAUD_COMMAND;
-                                RESPONSE_COUNT = 0;
-                                PARSING_RESPONSE = 0;
-                            }
-                        }
-                        else
-                        {
-                            gps_state = ERR_INIT;
-                        }
-                    }
-                    parser_ring->tail = read_next;
-                    continue;
-                }
-
-            case CHANGED_UART_BAUD:
-                if (HAL_UART_DeInit(&huart3) != HAL_OK)
-                {
-                    gps_state = ERR_INIT;
-                    return;
-                }
-                huart3.Init.BaudRate = 115200;
-                if (HAL_UART_Init(&huart3) != HAL_OK)
-                {
-                    gps_state = ERR_INIT;
-                    return;
-                }
-                if (gps_receive(receiver_ring.buffer) != HAL_OK)
-                {
-                    gps_state = ERR_INIT;
-                    return;
-                }
-                if (gps_send_cmd_dma(cmd3, sizeof(cmd3) - 1) != HAL_OK)
-                {
-                    gps_state = ERR_INIT;
-                    return;
-                }
-                else
-                {
-                    gps_state = SENT_HZ_COMMAND;
-                }
-
-            case SENT_HZ_COMMAND:
-                if (PARSING_RESPONSE == 0)
-                {
-                    if (parser_ring->buffer[parser_ring->tail] == 'P')
-                    {
-                        RESPONSE[RESPONSE_COUNT] = parser_ring->buffer[parser_ring->tail];
-                        RESPONSE_COUNT++;
-                        PARSING_RESPONSE = 1;
-                        parser_ring->tail = read_next;
-                        continue;
-                    }
-                    else
-                    {
-                        parser_ring->tail = read_next;
-                        continue;
-                    }
-                }
-
-                if (PARSING_RESPONSE == 1)
-                {
-                    if ((parser_ring->buffer[parser_ring->tail] != 'M') && (RESPONSE_COUNT == 1))
-                    {
-                        RESPONSE_COUNT = 0;
-                        PARSING_RESPONSE = 0;
-                        parser_ring->tail = read_next;
-                        continue;
-                    }
-                    RESPONSE[RESPONSE_COUNT] = parser_ring->buffer[parser_ring->tail];
-                    RESPONSE_COUNT++;
-                    if (RESPONSE_COUNT == 18)
-                    {
-                        if (RESPONSE[12] == 3)
-                        {
-                            gps_state = INITIALIZED;
-                            RESPONSE_COUNT = 0;
-                            PARSING_RESPONSE = 0;
-                        }
-                        else
-                        {
-                            gps_state = ERR_INIT;
-                            RESPONSE_COUNT = 0;
-                            PARSING_RESPONSE = 0;
-                        }
-                    }
-                    parser_ring->tail = read_next;
-                    continue;
-                }
-            }
-        }
-*/
