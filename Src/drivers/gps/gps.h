@@ -1,7 +1,18 @@
+#ifndef _GPS_H
+#define _GPS_H
+
 #include "stm32h7xx_hal.h"
 
 #define RECEIVE_BUFFER_SIZE 512
 #define PARSER_BUFFER_SIZE 512
+#define MSG_STARTUP 0x01
+#define ACK_1 0x02
+#define ACK_2 0x04
+#define ACK_3 0x08
+#define NACK0 0x10
+#define NACK1 0x20
+#define NACK2 0x40
+#define NACK3 0x80
 
 extern UART_HandleTypeDef huart3;
 
@@ -34,19 +45,27 @@ typedef struct
 
 typedef enum
 {
-    PREINIT,
+    STARTING_UP,
+    ERR_NO_STARTUP,
     SENT_OUTPUT_COMMAND,
-    SENDING_BAUD_COMMAND,
-    SENT_BAUD_COMMAND,
-    CHANGED_UART_BAUD,
-    SENT_HZ_COMMAND,
     ERR_INIT_OUTPUT_HAL,
-    ERR_INIT_OUTPUT_ACK,
+    ERR_INIT_OUTPUT_ACK0,
+    ERR_INIT_OUTPUT_ACK1,
+    ERR_INIT_OUTPUT_ACK2,
+    SENDING_BAUD_COMMAND,
     ERR_INIT_BAUD_HAL,
-    ERR_INIT_CHANGED_UART,
-    ERR_INIT_HZ,
+    SENT_BAUD_COMMAND,
+    BAUD_FAILED,
+    ERR_INIT_BAUD_ACK0,
+    ERR_INIT_BAUD_ACK1,
+    ERR_INIT_BAUD_ACK2,
+    ERR_INIT_BAUD_ACK3,
+    SENT_HZ_COMMAND,
     ERR_INIT_HZ_HAL,
-    ERR_INIT_HZ_ACK,
+    ERR_INIT_HZ_ACK0,
+    ERR_INIT_HZ_ACK1,
+    ERR_INIT_HZ_ACK2,
+    ERR_INIT_HZ_ACK3,
     ERR,
     INITIALIZED
 } GPS_STATE;
@@ -58,6 +77,16 @@ typedef enum
     PARSER_GGA,
     PARSER_RMC
 } PARSER_STATE;
+
+typedef enum
+{
+    IDLE,
+    UNKNOWN_RESPONSE_IP,
+    ACK1,
+    ACK2,
+    ACK3,
+    MSG
+} INIT_PARSER_STATE;
 
 // send PMTK NMEA command to gps, used for configuration.
 // the first arg is a buffer containing the command (max length of 255 bytes)
@@ -74,3 +103,5 @@ void initialized_parser(volatile PARSE_GPS_RING *parser_ring, GPS_t *gps_t);
 void uninitialized_parser(volatile PARSE_GPS_RING *parser_ring);
 
 void print_gps(GPS_t *gps_t);
+
+#endif
