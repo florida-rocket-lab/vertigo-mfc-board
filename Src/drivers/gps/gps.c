@@ -611,7 +611,7 @@ void initialized_parser(volatile PARSE_GPS_RING *parser_ring, GPS_t *gps_t)
                 gps_t->msl = strtod(msl, NULL);
                 gps_t->msl_units = parser_ring->buffer[parser_ring->tail];
                 msl_count = 0;
-                memset(msl, '\0', 11);
+                memset(msl, '\0', sizeof(msl));
                 XOR_checksum ^= parser_ring->buffer[parser_ring->tail];
                 parser_ring->tail = read_next;
                 continue;
@@ -672,9 +672,16 @@ void initialized_parser(volatile PARSE_GPS_RING *parser_ring, GPS_t *gps_t)
 
             if ((field_count == 8)) // speed over ground. variable length field, cannot rely on known-width buffers. so, we will only fill the info into the gps_t struct when we are in the NEXT field, since that way we know we have all the digits the gps has outputted for this field.
             {
-                speed[speed_count] = parser_ring->buffer[parser_ring->tail];
+                if (speed_count < 10)
+                {
+                    speed[speed_count] = parser_ring->buffer[parser_ring->tail];
+                    XOR_checksum ^= parser_ring->buffer[parser_ring->tail];
+                    speed_count++;
+                    parser_ring->tail = read_next;
+                    continue;
+                }
+
                 XOR_checksum ^= parser_ring->buffer[parser_ring->tail];
-                speed_count++;
                 parser_ring->tail = read_next;
                 continue;
             }
@@ -693,8 +700,15 @@ void initialized_parser(volatile PARSE_GPS_RING *parser_ring, GPS_t *gps_t)
             }
             else if ((field_count == 9) && (set_speed == 1))
             {
-                course[course_count] = parser_ring->buffer[parser_ring->tail];
-                course_count++;
+                if (course_count < 10)
+                {
+                    speed[course_count] = parser_ring->buffer[parser_ring->tail];
+                    XOR_checksum ^= parser_ring->buffer[parser_ring->tail];
+                    course_count++;
+                    parser_ring->tail = read_next;
+                    continue;
+                }
+
                 XOR_checksum ^= parser_ring->buffer[parser_ring->tail];
                 parser_ring->tail = read_next;
                 continue;
