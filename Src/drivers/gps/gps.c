@@ -18,8 +18,6 @@ volatile uint32_t parser_overrun = 0;
 PARSER_STATE parser_state = PARSER_IDLE;
 INIT_PARSER_STATE init_parser_state = IDLE;
 
-static uint8_t RESPONSE_COUNT = 0;
-
 // disables all sentences except for RMC and GGA, set to update once every position fix
 static char cmd1[] = "$PMTK314,0,1,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0*28\r\n";
 // set baud rate to 115200
@@ -35,132 +33,124 @@ GPS_STATE GPS_INIT()
         return gps_state;
     }
 
-    if (gps_send_cmd_dma(cmd1, sizeof(cmd1) - 1))
+    while (gps_state != INITIALIZED)
     {
-        gps_state = ERR_INIT_OUTPUT_HAL;
-        return gps_state;
+        printf("State: %d\n", gps_state);
+        printf("Error code: %d\n", huart3.ErrorCode);
+        printf("RX: %d\n", huart3.RxState);
+        printf("BRR: %lu\n", huart3.Instance->BRR);
+        switch (gps_state)
+        {
+        case STARTING_UP:
+            uninitialized_parser(&parser_ring);
+            if ((ack_msg_flag & MSG_STARTUP) == MSG_STARTUP)
+            {
+                if (gps_send_cmd_dma(cmd1, sizeof(cmd1) - 1) != HAL_OK)
+                {
+                    gps_state = ERR_INIT_OUTPUT_HAL;
+                    continue;
+                }
+
+                ack_msg_flag &= ~(MSG_STARTUP);
+                gps_state = SENT_OUTPUT_COMMAND;
+                continue;
+            }
+            continue;
+        case SENT_OUTPUT_COMMAND:
+            uninitialized_parser(&parser_ring);
+            if ((ack_msg_flag & ACK_1) == ACK_1)
+            {
+                // if (gps_send_cmd_dma(cmd2, sizeof(cmd2) - 1) != HAL_OK)
+                // {
+                //     gps_state = ERR_INIT_BAUD_HAL;
+                //     continue;
+                // }
+
+                ack_msg_flag &= ~(ACK_1);
+                gps_state = INITIALIZED;
+                continue;
+            }
+            else if ((ack_msg_flag & NACK0) == NACK0)
+            {
+                gps_state = ERR_INIT_OUTPUT_ACK0;
+                continue;
+            }
+            else if ((ack_msg_flag & NACK1) == NACK1)
+            {
+                gps_state = ERR_INIT_OUTPUT_ACK1;
+                continue;
+            }
+            else if ((ack_msg_flag & NACK2) == NACK2)
+            {
+                gps_state = ERR_INIT_OUTPUT_ACK2;
+                continue;
+            }
+            continue;
+        case SENDING_BAUD_COMMAND:
+            uninitialized_parser(&parser_ring);
+            if ((ack_msg_flag & ACK_2) == ACK_2)
+            {
+                ack_msg_flag &= ~(ACK_2);
+                gps_state = SENT_BAUD_COMMAND;
+                continue;
+            }
+            else if ((ack_msg_flag & NACK0) == NACK0)
+            {
+                gps_state = ERR_INIT_BAUD_ACK0;
+                continue;
+            }
+
+            else if ((ack_msg_flag & NACK1) == NACK1)
+            {
+                gps_state = ERR_INIT_BAUD_ACK1;
+                continue;
+            }
+            else if ((ack_msg_flag & NACK2) == NACK2)
+            {
+                gps_state = ERR_INIT_BAUD_ACK2;
+                continue;
+            }
+            continue;
+        case SENT_BAUD_COMMAND:
+            if (gps_send_cmd_dma(cmd3, sizeof(cmd3) - 1) != HAL_OK)
+            {
+                gps_state = ERR_INIT_HZ_HAL;
+                continue;
+            }
+            gps_state = SENT_HZ_COMMAND;
+
+        case SENT_HZ_COMMAND:
+            uninitialized_parser(&parser_ring);
+            if ((ack_msg_flag & ACK_3) == ACK_3)
+            {
+                gps_state = INITIALIZED;
+                continue;
+            }
+            else if ((ack_msg_flag & NACK0) == NACK0)
+            {
+                gps_state = ERR_INIT_HZ_ACK0;
+                continue;
+            }
+            else if ((ack_msg_flag & NACK1) == NACK1)
+            {
+                gps_state = ERR_INIT_HZ_ACK1;
+                continue;
+            }
+            else if ((ack_msg_flag & NACK2) == NACK2)
+            {
+                gps_state = ERR_INIT_HZ_ACK2;
+                continue;
+            }
+            else if ((ack_msg_flag & NACK3) == NACK3)
+            {
+                gps_state = ERR_INIT_HZ_ACK3;
+                continue;
+            }
+            continue;
+        default:
+            return gps_state;
+        }
     }
-
-    gps_state = INITIALIZED;
-
-    // while (gps_state != INITIALIZED)
-    //{
-    //     printf("State: %d\n", gps_state);
-    //     printf("Error code: %d\n", huart3.ErrorCode);
-    //     printf("RX: %d\n", huart3.RxState);
-    //     printf("BRR: %lu\n", huart3.Instance->BRR);
-    //     switch (gps_state)
-    //     {
-    //     case STARTING_UP:
-    //         uninitialized_parser(&parser_ring);
-    //         if ((ack_msg_flag & MSG_STARTUP) == MSG_STARTUP)
-    //         {
-    //             if (gps_send_cmd_dma(cmd1, sizeof(cmd1) - 1) != HAL_OK)
-    //             {
-    //                 gps_state = ERR_INIT_OUTPUT_HAL;
-    //                 continue;
-    //             }
-
-    //            ack_msg_flag &= ~(MSG_STARTUP);
-    //            gps_state = SENT_OUTPUT_COMMAND;
-    //            continue;
-    //        }
-    //        continue;
-    //    case SENT_OUTPUT_COMMAND:
-    //        uninitialized_parser(&parser_ring);
-    //        if ((ack_msg_flag & ACK_1) == ACK_1)
-    //        {
-    //            // if (gps_send_cmd_dma(cmd2, sizeof(cmd2) - 1) != HAL_OK)
-    //            // {
-    //            //     gps_state = ERR_INIT_BAUD_HAL;
-    //            //     continue;
-    //            // }
-
-    //            ack_msg_flag &= ~(ACK_1);
-    //            gps_state = INITIALIZED;
-    //            continue;
-    //        }
-    //        else if ((ack_msg_flag & NACK0) == NACK0)
-    //        {
-    //            gps_state = ERR_INIT_OUTPUT_ACK0;
-    //            continue;
-    //        }
-    //        else if ((ack_msg_flag & NACK1) == NACK1)
-    //        {
-    //            gps_state = ERR_INIT_OUTPUT_ACK1;
-    //            continue;
-    //        }
-    //        else if ((ack_msg_flag & NACK2) == NACK2)
-    //        {
-    //            gps_state = ERR_INIT_OUTPUT_ACK2;
-    //            continue;
-    //        }
-    //        continue;
-    //    case SENDING_BAUD_COMMAND:
-    //        uninitialized_parser(&parser_ring);
-    //        if ((ack_msg_flag & ACK_2) == ACK_2)
-    //        {
-    //            ack_msg_flag &= ~(ACK_2);
-    //            gps_state = SENT_BAUD_COMMAND;
-    //            continue;
-    //        }
-    //        else if ((ack_msg_flag & NACK0) == NACK0)
-    //        {
-    //            gps_state = ERR_INIT_BAUD_ACK0;
-    //            continue;
-    //        }
-
-    //        else if ((ack_msg_flag & NACK1) == NACK1)
-    //        {
-    //            gps_state = ERR_INIT_BAUD_ACK1;
-    //            continue;
-    //        }
-    //        else if ((ack_msg_flag & NACK2) == NACK2)
-    //        {
-    //            gps_state = ERR_INIT_BAUD_ACK2;
-    //            continue;
-    //        }
-    //        continue;
-    //    case SENT_BAUD_COMMAND:
-    //        if (gps_send_cmd_dma(cmd3, sizeof(cmd3) - 1) != HAL_OK)
-    //        {
-    //            gps_state = ERR_INIT_HZ_HAL;
-    //            continue;
-    //        }
-    //        gps_state = SENT_HZ_COMMAND;
-
-    //    case SENT_HZ_COMMAND:
-    //        uninitialized_parser(&parser_ring);
-    //        if ((ack_msg_flag & ACK_3) == ACK_3)
-    //        {
-    //            gps_state = INITIALIZED;
-    //            continue;
-    //        }
-    //        else if ((ack_msg_flag & NACK0) == NACK0)
-    //        {
-    //            gps_state = ERR_INIT_HZ_ACK0;
-    //            continue;
-    //        }
-    //        else if ((ack_msg_flag & NACK1) == NACK1)
-    //        {
-    //            gps_state = ERR_INIT_HZ_ACK1;
-    //            continue;
-    //        }
-    //        else if ((ack_msg_flag & NACK2) == NACK2)
-    //        {
-    //            gps_state = ERR_INIT_HZ_ACK2;
-    //            continue;
-    //        }
-    //        else if ((ack_msg_flag & NACK3) == NACK3)
-    //        {
-    //            gps_state = ERR_INIT_HZ_ACK3;
-    //            continue;
-    //        }
-    //        continue;
-    //    default:
-    //        return gps_state;
-    //    }
-    //}
     return gps_state;
 }
 
@@ -242,196 +232,204 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
                 the HAL_UARTEx_RxEventCallback can be implemented in the user file.
     */
 }
-// void uninitialized_parser(volatile PARSE_GPS_RING *parser_ring)
-//{
-//     static uint8_t RESPONSE[18] = {0};
-//
-//     static char ACKB1[11] = {'P', 'M', 'T', 'K', '0', '0', '1', ',', '3', '1', '4'};
-//     static char ACKB2[11] = {'P', 'M', 'T', 'K', '0', '0', '1', ',', '2', '5', '1'};
-//     static char ACKB3[11] = {'P', 'M', 'T', 'K', '0', '0', '1', ',', '2', '2', '0'};
-//     static char MSGB[7] = {'P', 'M', 'T', 'K', '0', '1', '0'};
-//
-//     printf("%s\n", RESPONSE);
-//     while (parser_ring->tail != parser_ring->head)
-//     {
-//         printf("%c\n", parser_ring->buffer[parser_ring->tail]);
-//         uint16_t read_next = (parser_ring->tail + 1) & (PARSER_BUFFER_SIZE - 1);
-//
-//         switch (init_parser_state)
-//         {
-//         case IDLE:
-//             if (parser_ring->buffer[parser_ring->tail] == 'P')
-//             {
-//                 RESPONSE[RESPONSE_COUNT] = parser_ring->buffer[parser_ring->tail];
-//                 RESPONSE_COUNT++;
-//                 init_parser_state = UNKNOWN_RESPONSE_IP;
-//                 parser_ring->tail = read_next;
-//                 continue;
-//             }
-//             else
-//             {
-//                 parser_ring->tail = read_next;
-//                 continue;
-//             }
-//         case UNKNOWN_RESPONSE_IP:
-//             RESPONSE[RESPONSE_COUNT] = parser_ring->buffer[parser_ring->tail];
-//             RESPONSE_COUNT++;
-//
-//             if (RESPONSE_COUNT == 11)
-//             {
-//                 if (memcmp(RESPONSE, ACKB1, 11) == 0)
-//                 {
-//                     init_parser_state = ACK1;
-//                 }
-//                 else if (memcmp(RESPONSE, ACKB2, 11) == 0)
-//                 {
-//                     init_parser_state = ACK2;
-//                 }
-//                 else if (memcmp(RESPONSE, ACKB3, 11) == 0)
-//                 {
-//                     init_parser_state = ACK3;
-//                 }
-//                 else if (memcmp(RESPONSE, MSGB, 7) == 0)
-//                 {
-//                     init_parser_state = MSG;
-//                 }
-//                 else
-//                 {
-//                     RESPONSE_COUNT = 0;
-//                     init_parser_state = IDLE;
-//                 }
-//             }
-//
-//             parser_ring->tail = read_next;
-//             continue;
-//
-//         case ACK1:
-//             RESPONSE[RESPONSE_COUNT] = parser_ring->buffer[parser_ring->tail];
-//             RESPONSE_COUNT++;
-//
-//             if (RESPONSE_COUNT == 18)
-//             {
-//                 if (RESPONSE[12] == '3')
-//                 {
-//                     RESPONSE_COUNT = 0;
-//                     init_parser_state = IDLE;
-//                     ack_msg_flag |= ACK_1;
-//                 }
-//                 else if (RESPONSE[12] == '2')
-//                 {
-//                     RESPONSE_COUNT = 0;
-//                     init_parser_state = IDLE;
-//                     ack_msg_flag |= NACK2;
-//                 }
-//                 else if (RESPONSE[12] == '1')
-//                 {
-//                     RESPONSE_COUNT = 0;
-//                     init_parser_state = IDLE;
-//                     ack_msg_flag |= NACK1;
-//                 }
-//                 else
-//                 {
-//                     RESPONSE_COUNT = 0;
-//                     init_parser_state = IDLE;
-//                     ack_msg_flag |= NACK0;
-//                 }
-//             }
-//
-//             parser_ring->tail = read_next;
-//             continue;
-//
-//         case ACK2:
-//             RESPONSE[RESPONSE_COUNT] = parser_ring->buffer[parser_ring->tail];
-//             RESPONSE_COUNT++;
-//
-//             if (RESPONSE_COUNT == 18)
-//             {
-//                 if (RESPONSE[12] == '3')
-//                 {
-//                     RESPONSE_COUNT = 0;
-//                     init_parser_state = IDLE;
-//                     ack_msg_flag |= ACK_2;
-//                 }
-//                 else if (RESPONSE[12] == '2')
-//                 {
-//                     RESPONSE_COUNT = 0;
-//                     init_parser_state = IDLE;
-//                     ack_msg_flag |= NACK2;
-//                 }
-//                 else if (RESPONSE[12] == '1')
-//                 {
-//                     RESPONSE_COUNT = 0;
-//                     init_parser_state = IDLE;
-//                     ack_msg_flag |= NACK1;
-//                 }
-//                 else
-//                 {
-//                     RESPONSE_COUNT = 0;
-//                     init_parser_state = IDLE;
-//                     ack_msg_flag |= NACK0;
-//                 }
-//             }
-//
-//             parser_ring->tail = read_next;
-//             continue;
-//
-//         case ACK3:
-//             RESPONSE[RESPONSE_COUNT] = parser_ring->buffer[parser_ring->tail];
-//             RESPONSE_COUNT++;
-//
-//             if (RESPONSE_COUNT == 18)
-//             {
-//                 if (RESPONSE[12] == '3')
-//                 {
-//                     RESPONSE_COUNT = 0;
-//                     init_parser_state = IDLE;
-//                     ack_msg_flag |= ACK_3;
-//                 }
-//                 else if (RESPONSE[12] == '2')
-//                 {
-//                     RESPONSE_COUNT = 0;
-//                     init_parser_state = IDLE;
-//                     ack_msg_flag |= NACK2;
-//                 }
-//                 else if (RESPONSE[12] == '1')
-//                 {
-//                     RESPONSE_COUNT = 0;
-//                     init_parser_state = IDLE;
-//                     ack_msg_flag |= NACK1;
-//                 }
-//                 else
-//                 {
-//                     RESPONSE_COUNT = 0;
-//                     init_parser_state = IDLE;
-//                     ack_msg_flag |= NACK0;
-//                 }
-//             }
-//
-//             parser_ring->tail = read_next;
-//             continue;
-//         case MSG:
-//             RESPONSE[RESPONSE_COUNT] = parser_ring->buffer[parser_ring->tail];
-//             RESPONSE_COUNT++;
-//
-//             if (RESPONSE_COUNT == 16)
-//             {
-//                 if (RESPONSE[10] == '1')
-//                 {
-//                     RESPONSE_COUNT = 0;
-//                     init_parser_state = IDLE;
-//                     ack_msg_flag |= MSG_STARTUP;
-//                 }
-//                 else
-//                 {
-//                     RESPONSE_COUNT = 0;
-//                     init_parser_state = IDLE;
-//                 }
-//             }
-//             parser_ring->tail = read_next;
-//             continue;
-//         }
-//     }
-// }
+void uninitialized_parser(volatile PARSE_GPS_RING *parser_ring)
+{
+    static uint8_t RESPONSE[18] = {0};
+    static uint8_t RESPONSE_COUNT = 0;
+    static char ACKB1[11] = {'P', 'M', 'T', 'K', '0', '0', '1', ',', '3', '1', '4'};
+    static char ACKB2[11] = {'P', 'M', 'T', 'K', '0', '0', '1', ',', '2', '5', '1'};
+    static char ACKB3[11] = {'P', 'M', 'T', 'K', '0', '0', '1', ',', '2', '2', '0'};
+    static char MSGB[7] = {'P', 'M', 'T', 'K', '0', '1', '0'};
+
+    printf("%s\n", RESPONSE);
+    while (parser_ring->tail != parser_ring->head)
+    {
+        printf("%c\n", parser_ring->buffer[parser_ring->tail]);
+        uint16_t read_next = (parser_ring->tail + 1) & (PARSER_BUFFER_SIZE - 1);
+
+        switch (init_parser_state)
+        {
+        case IDLE:
+            if (parser_ring->buffer[parser_ring->tail] == 'P')
+            {
+                RESPONSE[RESPONSE_COUNT] = parser_ring->buffer[parser_ring->tail];
+                RESPONSE_COUNT++;
+                init_parser_state = UNKNOWN_RESPONSE_IP;
+                parser_ring->tail = read_next;
+                continue;
+            }
+            else
+            {
+                parser_ring->tail = read_next;
+                continue;
+            }
+        case UNKNOWN_RESPONSE_IP:
+            RESPONSE[RESPONSE_COUNT] = parser_ring->buffer[parser_ring->tail];
+            RESPONSE_COUNT++;
+
+            if ((parser_ring->buffer[parser_ring->tail] != 'M') && (RESPONSE_COUNT == 2))
+            {
+                RESPONSE_COUNT = 0;
+                init_parser_state = IDLE;
+                parser_ring->tail = read_next;
+                continue;
+            }
+
+            if (RESPONSE_COUNT == 11)
+            {
+                if (memcmp(RESPONSE, ACKB1, 11) == 0)
+                {
+                    init_parser_state = ACK1;
+                }
+                else if (memcmp(RESPONSE, ACKB2, 11) == 0)
+                {
+                    init_parser_state = ACK2;
+                }
+                else if (memcmp(RESPONSE, ACKB3, 11) == 0)
+                {
+                    init_parser_state = ACK3;
+                }
+                else if (memcmp(RESPONSE, MSGB, 7) == 0)
+                {
+                    init_parser_state = MSG;
+                }
+                else
+                {
+                    RESPONSE_COUNT = 0;
+                    init_parser_state = IDLE;
+                }
+            }
+
+            parser_ring->tail = read_next;
+            continue;
+
+        case ACK1:
+            RESPONSE[RESPONSE_COUNT] = parser_ring->buffer[parser_ring->tail];
+            RESPONSE_COUNT++;
+
+            if (RESPONSE_COUNT == 18)
+            {
+                if (RESPONSE[12] == '3')
+                {
+                    RESPONSE_COUNT = 0;
+                    init_parser_state = IDLE;
+                    ack_msg_flag |= ACK_1;
+                }
+                else if (RESPONSE[12] == '2')
+                {
+                    RESPONSE_COUNT = 0;
+                    init_parser_state = IDLE;
+                    ack_msg_flag |= NACK2;
+                }
+                else if (RESPONSE[12] == '1')
+                {
+                    RESPONSE_COUNT = 0;
+                    init_parser_state = IDLE;
+                    ack_msg_flag |= NACK1;
+                }
+                else
+                {
+                    RESPONSE_COUNT = 0;
+                    init_parser_state = IDLE;
+                    ack_msg_flag |= NACK0;
+                }
+            }
+
+            parser_ring->tail = read_next;
+            continue;
+
+        case ACK2:
+            RESPONSE[RESPONSE_COUNT] = parser_ring->buffer[parser_ring->tail];
+            RESPONSE_COUNT++;
+
+            if (RESPONSE_COUNT == 18)
+            {
+                if (RESPONSE[12] == '3')
+                {
+                    RESPONSE_COUNT = 0;
+                    init_parser_state = IDLE;
+                    ack_msg_flag |= ACK_2;
+                }
+                else if (RESPONSE[12] == '2')
+                {
+                    RESPONSE_COUNT = 0;
+                    init_parser_state = IDLE;
+                    ack_msg_flag |= NACK2;
+                }
+                else if (RESPONSE[12] == '1')
+                {
+                    RESPONSE_COUNT = 0;
+                    init_parser_state = IDLE;
+                    ack_msg_flag |= NACK1;
+                }
+                else
+                {
+                    RESPONSE_COUNT = 0;
+                    init_parser_state = IDLE;
+                    ack_msg_flag |= NACK0;
+                }
+            }
+
+            parser_ring->tail = read_next;
+            continue;
+
+        case ACK3:
+            RESPONSE[RESPONSE_COUNT] = parser_ring->buffer[parser_ring->tail];
+            RESPONSE_COUNT++;
+
+            if (RESPONSE_COUNT == 18)
+            {
+                if (RESPONSE[12] == '3')
+                {
+                    RESPONSE_COUNT = 0;
+                    init_parser_state = IDLE;
+                    ack_msg_flag |= ACK_3;
+                }
+                else if (RESPONSE[12] == '2')
+                {
+                    RESPONSE_COUNT = 0;
+                    init_parser_state = IDLE;
+                    ack_msg_flag |= NACK2;
+                }
+                else if (RESPONSE[12] == '1')
+                {
+                    RESPONSE_COUNT = 0;
+                    init_parser_state = IDLE;
+                    ack_msg_flag |= NACK1;
+                }
+                else
+                {
+                    RESPONSE_COUNT = 0;
+                    init_parser_state = IDLE;
+                    ack_msg_flag |= NACK0;
+                }
+            }
+
+            parser_ring->tail = read_next;
+            continue;
+        case MSG:
+            RESPONSE[RESPONSE_COUNT] = parser_ring->buffer[parser_ring->tail];
+            RESPONSE_COUNT++;
+
+            if (RESPONSE_COUNT == 16)
+            {
+                if (RESPONSE[10] == '0')
+                {
+                    RESPONSE_COUNT = 0;
+                    init_parser_state = IDLE;
+                }
+                else
+                {
+                    ack_msg_flag |= MSG_STARTUP;
+                    RESPONSE_COUNT = 0;
+                    init_parser_state = IDLE;
+                }
+            }
+            parser_ring->tail = read_next;
+            continue;
+        }
+    }
+}
 
 // void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 //{
