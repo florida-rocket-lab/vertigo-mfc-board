@@ -1,32 +1,35 @@
-// for now, let's just use 1 hz; we can push performance if this works, by using gps_send_cmd to change rate.
-// also, I am assuming we only need GGA and RMC NMEA sentences, and that we can disregard satellite info.
 
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include "gps.h"
 
-static uint8_t ack_msg_flag = 0;
-
 // will all get modified by callbacks
 volatile RECEIVE_GPS_RING receiver_ring = {0, 0, {0}};
 volatile PARSE_GPS_RING parser_ring = {0, 0, {0}};
 volatile GPS_STATE gps_state = 0;
+
 // all needed by parser
 GPS_t gps_t = {0, 0, 0, 0, 0, 0, 0, 0, 0};
 volatile uint32_t parser_overrun = 0;
 PARSER_STATE parser_state = PARSER_IDLE;
+
+// needed by initializer parser
 INIT_PARSER_STATE init_parser_state = IDLE;
+static uint8_t RESPONSE_COUNT = 0;
+static uint8_t ack_msg_flag = 0;
 
 // disables all sentences except for RMC and GGA, set to update once every position fix
-static char cmd1[] = "$PMTK314,0,1,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0*28\r\n";
-// set baud rate to 115200
-static char cmd2[] = "$PMTK251,14400*29\r\n";
+static uint8_t cmd1[] = "$PMTK314,0,1,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0*28\r\n";
+// set baud rate to 57600
+static uint8_t cmd2[] = "$PMTK251,57600*2C\r\n";
 // set update rate to 10hz
-static char cmd3[] = "$PMTK220,200*2C\r\n";
+static uint8_t cmd3[] = "$PMTK220,100*2F\r\n";
 
+// won't return until timeout, error, or intialized. sends commands, and listens for acknowledgements from the gps before sending the next command
 GPS_STATE GPS_INIT()
 {
+    uint32_t tick = HAL_GetTick();
     if (gps_receive(receiver_ring.buffer) != HAL_OK)
     {
         gps_state = ERR_INIT_OUTPUT_HAL;
@@ -35,10 +38,11 @@ GPS_STATE GPS_INIT()
 
     while (gps_state != INITIALIZED)
     {
-        printf("State: %d\n", gps_state);
-        printf("Error code: %d\n", huart3.ErrorCode);
-        printf("RX: %d\n", huart3.RxState);
-        printf("BRR: %lu\n", huart3.Instance->BRR);
+        // timeout set to 5 seconds
+        if ((HAL_GetTick() - tick) >= 5000)
+        {
+            return gps_state;
+        }
         switch (gps_state)
         {
         case STARTING_UP:
@@ -60,14 +64,18 @@ GPS_STATE GPS_INIT()
             uninitialized_parser(&parser_ring);
             if ((ack_msg_flag & ACK_1) == ACK_1)
             {
-                // if (gps_send_cmd_dma(cmd2, sizeof(cmd2) - 1) != HAL_OK)
-                // {
-                //     gps_state = ERR_INIT_BAUD_HAL;
-                //     continue;
-                // }
-
+                if (HAL_UART_AbortReceive(&huart3) != HAL_OK)
+                {
+                    gps_state = ERR_INIT_BAUD_HAL;
+                    continue;
+                }
+                if (gps_send_cmd_dma(cmd2, sizeof(cmd2) - 1) != HAL_OK)
+                {
+                    gps_state = ERR_INIT_BAUD_HAL;
+                    continue;
+                }
+                gps_state = SENDING_BAUD_COMMAND;
                 ack_msg_flag &= ~(ACK_1);
-                gps_state = INITIALIZED;
                 continue;
             }
             else if ((ack_msg_flag & NACK0) == NACK0)
@@ -86,38 +94,24 @@ GPS_STATE GPS_INIT()
                 continue;
             }
             continue;
-        case SENDING_BAUD_COMMAND:
-            uninitialized_parser(&parser_ring);
-            if ((ack_msg_flag & ACK_2) == ACK_2)
-            {
-                ack_msg_flag &= ~(ACK_2);
-                gps_state = SENT_BAUD_COMMAND;
-                continue;
-            }
-            else if ((ack_msg_flag & NACK0) == NACK0)
-            {
-                gps_state = ERR_INIT_BAUD_ACK0;
-                continue;
-            }
 
-            else if ((ack_msg_flag & NACK1) == NACK1)
-            {
-                gps_state = ERR_INIT_BAUD_ACK1;
-                continue;
-            }
-            else if ((ack_msg_flag & NACK2) == NACK2)
-            {
-                gps_state = ERR_INIT_BAUD_ACK2;
-                continue;
-            }
+        case SENDING_BAUD_COMMAND:
             continue;
+
         case SENT_BAUD_COMMAND:
+            if (gps_receive(receiver_ring.buffer) != HAL_OK)
+            {
+                gps_state = ERR_INIT_BAUD_HAL;
+                continue;
+            }
+            HAL_Delay(50);
             if (gps_send_cmd_dma(cmd3, sizeof(cmd3) - 1) != HAL_OK)
             {
                 gps_state = ERR_INIT_HZ_HAL;
                 continue;
             }
             gps_state = SENT_HZ_COMMAND;
+            continue;
 
         case SENT_HZ_COMMAND:
             uninitialized_parser(&parser_ring);
@@ -147,6 +141,7 @@ GPS_STATE GPS_INIT()
                 continue;
             }
             continue;
+
         default:
             return gps_state;
         }
@@ -155,46 +150,31 @@ GPS_STATE GPS_INIT()
 }
 
 // the only time we care about this callback is when we are changing the baud rate.
-// void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)
-//{
-//    /* Prevent unused argument(s) compilation warning */
-//    UNUSED(huart);
-//    if (huart == &huart3)
-//    {
-//        if (gps_state == SENDING_BAUD_COMMAND)
-//        {
-//            HAL_UART_Abort_IT(huart);
-//        }
-//    }
-//
-//    /* NOTE : This function should not be modified, when the callback is needed,
-//              the HAL_UART_TxCpltCallback can be implemented in the user file.
-//     */
-//}
+void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)
+{
+    /* Prevent unused argument(s) compilation warning */
+    UNUSED(huart);
+    if (huart == &huart3)
+    {
+        if (gps_state == SENDING_BAUD_COMMAND)
+        {
+            // disable usart, write into brr to change baudrate, then reenable usart.
+            huart->Instance->CR1 &= ~(USART_CR1_UE);
+            huart->Instance->BRR = 0x516;
+            huart->Instance->CR1 |= USART_CR1_UE;
+            // just-in-case measures. i am ensuring that no garbage/stale bytes get parsed. not strictly necessary, but you never know.
+            RESPONSE_COUNT = 0;
+            init_parser_state = IDLE;
+            receiver_ring.tail = 0;
+            parser_ring.tail = parser_ring.head;
+            gps_state = SENT_BAUD_COMMAND;
+        }
+    }
 
-// void HAL_UART_AbortCpltCallback(UART_HandleTypeDef *huart)
-//{
-//     /* Prevent unused argument(s) compilation warning */
-//     UNUSED(huart);
-//     if (huart == &huart3)
-//     {
-//         huart->Instance->CR1 &= ~(USART_CR1_UE);
-//         // huart->Instance->BRR = 0x1458;
-//         huart->Instance->CR1 |= USART_CR1_UE;
-//         receiver_ring.tail = receiver_ring.head;
-//         parser_ring.tail = parser_ring.head;
-//
-//         if (gps_receive(receiver_ring.buffer) != HAL_OK)
-//         {
-//             gps_state = ERR_INIT_BAUD_HAL;
-//         }
-//
-//         // gps_state = SENT_BAUD_COMMAND;
-//     }
-//     /* NOTE : This function should not be modified, when the callback is needed,
-//               the HAL_UART_AbortCpltCallback can be implemented in the user file.
-//      */
-// }
+    /* NOTE : This function should not be modified, when the callback is needed,
+              the HAL_UART_TxCpltCallback can be implemented in the user file.
+     */
+}
 
 void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
 {
@@ -203,7 +183,7 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
 
         receiver_ring.head = Size & (RECEIVE_BUFFER_SIZE - 1);
 
-        // if line is idle, copy what has been received into another ring buffer to parse the data
+        // for ANY callback (half complete, complete, or idle line), copy what's been received into the parser ring buffer.
 
         while (receiver_ring.tail != receiver_ring.head)
         {
@@ -212,7 +192,7 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
 
             // handle parser buffer being full, discard newest. a race condition would mess parsing up, and cause invalid data to be stored
             // in gps struct. ensure proper calculations, and to avoid losing packets, run parser as much as possible. i will have it to
-            // only do its job if the state of the gps is set to data ready to be parsed, otherwise it will do nothing, so we don't lose
+            // only do its job if parser tail != parser head, meaning there is actually stuff to parse, otherwise it will do nothing, so we don't lose
             // performance if there is nothing to be done.
             if (parser_write_next != parser_ring.tail)
             {
@@ -232,16 +212,16 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
                 the HAL_UARTEx_RxEventCallback can be implemented in the user file.
     */
 }
+
+// will listen for gps acknowledgement, and set the appropriate flag corresponding to what the gps said
 void uninitialized_parser(volatile PARSE_GPS_RING *parser_ring)
 {
     static uint8_t RESPONSE[18] = {0};
-    static uint8_t RESPONSE_COUNT = 0;
     static char ACKB1[11] = {'P', 'M', 'T', 'K', '0', '0', '1', ',', '3', '1', '4'};
     static char ACKB2[11] = {'P', 'M', 'T', 'K', '0', '0', '1', ',', '2', '5', '1'};
     static char ACKB3[11] = {'P', 'M', 'T', 'K', '0', '0', '1', ',', '2', '2', '0'};
     static char MSGB[7] = {'P', 'M', 'T', 'K', '0', '1', '0'};
 
-    printf("%s\n", RESPONSE);
     while (parser_ring->tail != parser_ring->head)
     {
         printf("%c\n", parser_ring->buffer[parser_ring->tail]);
@@ -431,27 +411,12 @@ void uninitialized_parser(volatile PARSE_GPS_RING *parser_ring)
     }
 }
 
-// void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
-//{
-//     /* Prevent unused argument(s) compilation warning */
-//     UNUSED(huart);
-//
-//     if (gps_receive(receiver_ring.buffer) != HAL_OK)
-//     {
-//         gps_state = ERR;
-//     }
-//     /* NOTE : This function should not be modified, when the callback is needed,
-//       the HAL_UART_ErrorCallback can be implemented in the user file.
-//  */
-// }
-
 // the general idea for the parser is to keep track of whatever state is in, because this is parsing asynchronous data from uart.
 // that way, whenever callbacks come in, the parser can parse *whatever* has come through, regardless of if it is a full sentence.
 // but, because of that, it needs to track its state (i.e, in the middle of a gga sentence, or rmc, or in the middle of parsing an
 // unknown sentence because it hasn't reached the end of the identifier field), in order to pick
 // up where it left off, in the case of an incomplete sentence rolling through. the parser will only run if tail != head of the parser ring.
-// the gps_t struct will only fill if it has a fix. because if it doesn't have a fix, no valid data is coming through anyways. so what's the point.
-// FIELDS TO ADD: MSL ALTITUDE AND ITS UNITS.
+
 void initialized_parser(volatile PARSE_GPS_RING *parser_ring, GPS_t *gps_t)
 {
 
@@ -478,8 +443,11 @@ void initialized_parser(volatile PARSE_GPS_RING *parser_ring, GPS_t *gps_t)
     static uint8_t checksum_field = 0; // flag to see if we are in the checksum
     static uint8_t checksum_count = 0;
 
-    static char speed[10] = {'\0'};
-    static char course[10] = {'\0'}; // these buffers are 10 digits because im assuming that these fields wont be longer than 10 digits. initialized all to null terminator, because you don't know where the string will end
+    static char msl[11] = {'\0'};
+    static uint8_t msl_count = 0;
+
+    static char speed[11] = {'\0'};
+    static char course[11] = {'\0'}; // these buffers are 10 digits because im assuming that these fields wont be longer than 10 digits. initialized all to null terminator, because you don't know where the string will end
     static uint8_t speed_count = 0;
     static uint8_t course_count = 0;
     static uint8_t set_speed = 0;  // flag to determine if we have measured the speed over ground yet
@@ -616,6 +584,35 @@ void initialized_parser(volatile PARSE_GPS_RING *parser_ring, GPS_t *gps_t)
                 fix[0] = parser_ring->buffer[parser_ring->tail];
                 XOR_checksum ^= parser_ring->buffer[parser_ring->tail];
                 gps_t->fix = atoi(fix);
+                parser_ring->tail = read_next;
+                continue;
+            }
+
+            // altitude field
+            if (field_count == 10)
+            {
+                if (msl_count < 10)
+                {
+                    msl[msl_count] = parser_ring->buffer[parser_ring->tail];
+                    XOR_checksum ^= parser_ring->buffer[parser_ring->tail];
+                    msl_count++;
+                    parser_ring->tail = read_next;
+                    continue;
+                }
+
+                XOR_checksum ^= parser_ring->buffer[parser_ring->tail];
+                parser_ring->tail = read_next;
+                continue;
+            }
+
+            // in the next field, so we know altitude info is all filled in. this is also the units field.
+            if (field_count == 11)
+            {
+                gps_t->msl = strtod(msl, NULL);
+                gps_t->msl_units = parser_ring->buffer[parser_ring->tail];
+                msl_count = 0;
+                memset(msl, '\0', 11);
+                XOR_checksum ^= parser_ring->buffer[parser_ring->tail];
                 parser_ring->tail = read_next;
                 continue;
             }
@@ -767,11 +764,10 @@ void print_gps(GPS_t *gps_t)
 {
     printf("State: %d\n", gps_state);
     printf("Time: %lf\n", gps_t->time);
-    printf("Latitude: %lf\n", gps_t->latitude);
-    printf("N/S: %c\n", gps_t->N_S);
-    printf("Longitude: %lf\n", gps_t->longitude);
-    printf("E/W: %c\n", gps_t->E_W);
+    printf("Latitude: %lf %c\n", gps_t->latitude, gps_t->N_S);
+    printf("Longitude: %lf %c\n", gps_t->longitude, gps_t->E_W);
     printf("Fix: %d\n", gps_t->fix);
+    printf("Altitude: %lf %c\n", gps_t->msl, gps_t->msl_units);
     printf("Checksum equal: %d\n", gps_t->checksum_equal);
     printf("Course: %lf\n", gps_t->course);
     printf("Speed: %lf\n", gps_t->speed);
@@ -784,5 +780,5 @@ HAL_StatusTypeDef gps_send_cmd_dma(uint8_t *cmd, uint8_t length)
 
 HAL_StatusTypeDef gps_receive(volatile uint8_t *rx)
 {
-    return HAL_UARTEx_ReceiveToIdle_DMA(&huart3, rx, RECEIVE_BUFFER_SIZE);
+    return HAL_UARTEx_ReceiveToIdle_DMA(&huart3, (uint8_t *)rx, RECEIVE_BUFFER_SIZE);
 }

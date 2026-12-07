@@ -38,6 +38,8 @@ typedef struct
     double longitude;
     char E_W;
     uint8_t fix;
+    double msl;
+    char msl_units;
     uint8_t checksum_equal;
     double course;
     double speed;
