@@ -653,6 +653,11 @@ void initialized_parser(volatile PARSE_GPS_RING *parser_ring, GPS_t *gps_t)
                 XOR_checksum = 0;
                 parser_ring->tail = read_next;
                 field_count = 1;
+                utc_count = 0;
+                latitude_count = 0;
+                longitude_count = 0;
+                checksum_count = 0;
+                msl_count = 0;
                 continue;
             }
 
@@ -761,6 +766,7 @@ void initialized_parser(volatile PARSE_GPS_RING *parser_ring, GPS_t *gps_t)
                 XOR_checksum = 0;
                 set_course = 0;
                 set_speed = 0;
+                checksum_count = 0;
                 parser_ring->tail = read_next;
                 field_count = 1;
                 continue;
