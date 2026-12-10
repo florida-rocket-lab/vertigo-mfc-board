@@ -1,6 +1,7 @@
 #ifndef _GPS_H
 #define _GPS_H
 
+#include <stdio.h>
 #include "stm32h7xx_hal.h"
 
 #define RECEIVE_BUFFER_SIZE 512
@@ -17,7 +18,7 @@
 #define BAUD 57600U
 #define GPS_INIT_TIMEOUT_MS 5000
 
-#define BRR(_CLK_, _BAUD_) ((_CLK_) + ((_BAUD_) / 2) / (_BAUD_))
+#define BRR(_CLK_, _BAUD_) (((_CLK_) + ((_BAUD_) / 2)) / (_BAUD_))
 
 extern UART_HandleTypeDef huart3;
 
@@ -112,6 +113,7 @@ void uninitialized_parser(volatile PARSE_GPS_RING *parser_ring);
 void parser_pop(volatile PARSE_GPS_RING *parser_ring, char *buff, uint8_t *counter, uint16_t read_next);
 void receiver_pop(volatile PARSE_GPS_RING *parser_ring, volatile RECEIVE_GPS_RING *receiver_ring, uint16_t write_next, uint16_t read_next);
 void change_baud(UART_HandleTypeDef *huart);
+void reset_init_parser();
 
 void print_gps(GPS_t *gps_t);
 
