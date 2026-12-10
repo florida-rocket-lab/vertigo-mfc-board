@@ -5,9 +5,9 @@
 #include "gps.h"
 
 // will all get modified by callbacks
-volatile RECEIVE_GPS_RING receiver_ring = {0, 0, {0}};
-volatile PARSE_GPS_RING parser_ring = {0, 0, {0}};
-volatile GPS_STATE gps_state = 0;
+extern volatile RECEIVE_GPS_RING receiver_ring;
+extern volatile PARSE_GPS_RING parser_ring;
+extern volatile GPS_STATE gps_state;
 
 // all needed by parser
 GPS_t gps_t = {0, 0, 0, 0, 0, 0, 0, 0, 0};
@@ -15,8 +15,8 @@ volatile uint32_t parser_overrun = 0;
 PARSER_STATE parser_state = PARSER_IDLE;
 
 // needed by initializer parser
-INIT_PARSER_STATE init_parser_state = IDLE;
-static uint8_t RESPONSE_COUNT = 0;
+volatile INIT_PARSER_STATE init_parser_state = IDLE;
+volatile static uint8_t RESPONSE_COUNT = 0;
 static uint8_t ack_msg_flag = 0;
 
 // disables all sentences except for RMC and GGA, set to update once every position fix
@@ -39,7 +39,7 @@ GPS_STATE GPS_INIT()
     while (gps_state != INITIALIZED)
     {
         // timeout set to 5 seconds
-        if ((HAL_GetTick() - tick) >= 5000)
+        if ((HAL_GetTick() - tick) >= GPS_INIT_TIMEOUT_MS)
         {
             return gps_state;
         }
@@ -158,10 +158,6 @@ void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)
     {
         if (gps_state == SENDING_BAUD_COMMAND)
         {
-            // disable usart, write into brr to change baudrate, then reenable usart.
-            huart->Instance->CR1 &= ~(USART_CR1_UE);
-            huart->Instance->BRR = 0x516;
-            huart->Instance->CR1 |= USART_CR1_UE;
             // just-in-case measures. i am ensuring that no garbage/stale bytes get parsed. not strictly necessary, but you never know.
             RESPONSE_COUNT = 0;
             init_parser_state = IDLE;
@@ -196,9 +192,10 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
             // performance if there is nothing to be done.
             if (parser_write_next != parser_ring.tail)
             {
-                parser_ring.buffer[parser_ring.head] = receiver_ring.buffer[receiver_ring.tail];
-                parser_ring.head = parser_write_next;
-                receiver_ring.tail = receiver_read_next;
+                // parser_ring.buffer[parser_ring.head] = receiver_ring.buffer[receiver_ring.tail];
+                // parser_ring.head = parser_write_next;
+                // receiver_ring.tail = receiver_read_next;
+                receiver_pop(&parser_ring, &receiver_ring, parser_write_next, receiver_read_next);
             }
             else
             {
@@ -224,7 +221,7 @@ void uninitialized_parser(volatile PARSE_GPS_RING *parser_ring)
 
     while (parser_ring->tail != parser_ring->head)
     {
-        printf("%c\n", parser_ring->buffer[parser_ring->tail]);
+        // printf("%c\n", parser_ring->buffer[parser_ring->tail]);
         uint16_t read_next = (parser_ring->tail + 1) & (PARSER_BUFFER_SIZE - 1);
 
         switch (init_parser_state)
@@ -232,10 +229,11 @@ void uninitialized_parser(volatile PARSE_GPS_RING *parser_ring)
         case IDLE:
             if (parser_ring->buffer[parser_ring->tail] == 'P')
             {
-                RESPONSE[RESPONSE_COUNT] = parser_ring->buffer[parser_ring->tail];
-                RESPONSE_COUNT++;
+                // RESPONSE[RESPONSE_COUNT] = parser_ring->buffer[parser_ring->tail];
+                // RESPONSE_COUNT++;
+                parser_pop(parser_ring, RESPONSE, &RESPONSE_COUNT, read_next);
                 init_parser_state = UNKNOWN_RESPONSE_IP;
-                parser_ring->tail = read_next;
+                // parser_ring->tail = read_next;
                 continue;
             }
             else
@@ -244,10 +242,10 @@ void uninitialized_parser(volatile PARSE_GPS_RING *parser_ring)
                 continue;
             }
         case UNKNOWN_RESPONSE_IP:
-            RESPONSE[RESPONSE_COUNT] = parser_ring->buffer[parser_ring->tail];
-            RESPONSE_COUNT++;
+            // RESPONSE[RESPONSE_COUNT] = parser_ring->buffer[parser_ring->tail];
+            // RESPONSE_COUNT++;
 
-            if ((parser_ring->buffer[parser_ring->tail] != 'M') && (RESPONSE_COUNT == 2))
+            if ((RESPONSE[RESPONSE_COUNT - 1] != 'M') && (RESPONSE_COUNT == 2))
             {
                 RESPONSE_COUNT = 0;
                 init_parser_state = IDLE;
@@ -280,12 +278,13 @@ void uninitialized_parser(volatile PARSE_GPS_RING *parser_ring)
                 }
             }
 
-            parser_ring->tail = read_next;
+            parser_pop(parser_ring, RESPONSE, &RESPONSE_COUNT, read_next);
+            // parser_ring->tail = read_next;
             continue;
 
         case ACK1:
-            RESPONSE[RESPONSE_COUNT] = parser_ring->buffer[parser_ring->tail];
-            RESPONSE_COUNT++;
+            // RESPONSE[RESPONSE_COUNT] = parser_ring->buffer[parser_ring->tail];
+            // RESPONSE_COUNT++;
 
             if (RESPONSE_COUNT == 18)
             {
@@ -315,12 +314,13 @@ void uninitialized_parser(volatile PARSE_GPS_RING *parser_ring)
                 }
             }
 
-            parser_ring->tail = read_next;
+            parser_pop(parser_ring, RESPONSE, &RESPONSE_COUNT, read_next);
+            // parser_ring->tail = read_next;
             continue;
 
         case ACK2:
-            RESPONSE[RESPONSE_COUNT] = parser_ring->buffer[parser_ring->tail];
-            RESPONSE_COUNT++;
+            // RESPONSE[RESPONSE_COUNT] = parser_ring->buffer[parser_ring->tail];
+            // RESPONSE_COUNT++;
 
             if (RESPONSE_COUNT == 18)
             {
@@ -350,12 +350,13 @@ void uninitialized_parser(volatile PARSE_GPS_RING *parser_ring)
                 }
             }
 
-            parser_ring->tail = read_next;
+            parser_pop(parser_ring, RESPONSE, &RESPONSE_COUNT, read_next);
+            // parser_ring->tail = read_next;
             continue;
 
         case ACK3:
-            RESPONSE[RESPONSE_COUNT] = parser_ring->buffer[parser_ring->tail];
-            RESPONSE_COUNT++;
+            // RESPONSE[RESPONSE_COUNT] = parser_ring->buffer[parser_ring->tail];
+            // RESPONSE_COUNT++;
 
             if (RESPONSE_COUNT == 18)
             {
@@ -385,11 +386,12 @@ void uninitialized_parser(volatile PARSE_GPS_RING *parser_ring)
                 }
             }
 
-            parser_ring->tail = read_next;
+            parser_pop(parser_ring, RESPONSE, &RESPONSE_COUNT, read_next);
+            // parser_ring->tail = read_next;
             continue;
         case MSG:
-            RESPONSE[RESPONSE_COUNT] = parser_ring->buffer[parser_ring->tail];
-            RESPONSE_COUNT++;
+            // RESPONSE[RESPONSE_COUNT] = parser_ring->buffer[parser_ring->tail];
+            // RESPONSE_COUNT++;
 
             if (RESPONSE_COUNT == 16)
             {
@@ -405,7 +407,8 @@ void uninitialized_parser(volatile PARSE_GPS_RING *parser_ring)
                     init_parser_state = IDLE;
                 }
             }
-            parser_ring->tail = read_next;
+            parser_pop(parser_ring, RESPONSE, &RESPONSE_COUNT, read_next);
+            // parser_ring->tail = read_next;
             continue;
         }
     }
@@ -464,10 +467,11 @@ void initialized_parser(volatile PARSE_GPS_RING *parser_ring, GPS_t *gps_t)
             // $ beginning of nmea sentence. if we get this, we know we are receiving a sentence. set state to unknown sentence
             if (parser_ring->buffer[parser_ring->tail] == '$')
             {
-                identifier_buffer[identifier_count] = parser_ring->buffer[parser_ring->tail];
-                identifier_count++;
+                // identifier_buffer[identifier_count] = parser_ring->buffer[parser_ring->tail];
+                // identifier_count++;
+                parser_pop(parser_ring, identifier_buffer, &identifier_count, read_next);
                 parser_state = PARSER_UNKNOWN_SENTENCE_IP;
-                parser_ring->tail = read_next;
+                // parser_ring->tail = read_next;
                 continue;
             }
             else
@@ -477,23 +481,24 @@ void initialized_parser(volatile PARSE_GPS_RING *parser_ring, GPS_t *gps_t)
             }
 
         case PARSER_UNKNOWN_SENTENCE_IP:
-            identifier_buffer[identifier_count] = parser_ring->buffer[parser_ring->tail];
+            // identifier_buffer[identifier_count] = parser_ring->buffer[parser_ring->tail];
             XOR_checksum ^= parser_ring->buffer[parser_ring->tail];
-            identifier_count++;
+            parser_pop(parser_ring, identifier_buffer, &identifier_count, read_next);
+            // identifier_count++;
             if (identifier_count == 6) // we have parsed through the entire identification field. check it now, to see which sentence is being parsed.
             {
                 // check first letter of the actual sentence. $gpG or $gpR. that determines the nmea packet currently being parsed
                 if (identifier_buffer[4] == 'G')
                 {
                     parser_state = PARSER_GGA;
-                    parser_ring->tail = read_next;
+                    // parser_ring->tail = read_next;
                     identifier_count = 0; // reset back to zero, so that the next identifier field would be inputted properly
                     continue;
                 }
                 else if (identifier_buffer[4] == 'M')
                 {
                     parser_state = PARSER_RMC;
-                    parser_ring->tail = read_next;
+                    // parser_ring->tail = read_next;
                     identifier_count = 0;
                     continue;
                 }
@@ -502,12 +507,12 @@ void initialized_parser(volatile PARSE_GPS_RING *parser_ring, GPS_t *gps_t)
                     // un supported sentence. set back to idle, it will go through the branch where nothing happens. also, reset checksum to zero.
                     parser_state = PARSER_IDLE;
                     XOR_checksum = 0;
-                    parser_ring->tail = read_next;
+                    // parser_ring->tail = read_next;
                     identifier_count = 0;
                     continue;
                 }
             }
-            parser_ring->tail = read_next;
+            // parser_ring->tail = read_next;
             continue;
 
         case PARSER_GGA:
@@ -521,29 +526,31 @@ void initialized_parser(volatile PARSE_GPS_RING *parser_ring, GPS_t *gps_t)
 
             if (field_count == 2) // utc_time_field
             {
-                utc_buffer[utc_count] = parser_ring->buffer[parser_ring->tail];
-                utc_count++;
+                // utc_buffer[utc_count] = parser_ring->buffer[parser_ring->tail];
+                // utc_count++;
                 XOR_checksum ^= parser_ring->buffer[parser_ring->tail];
+                parser_pop(parser_ring, utc_buffer, &utc_count, read_next);
                 if (utc_count == 10)
                 {
                     gps_t->time = strtod(utc_buffer, NULL);
                     utc_count = 0;
                 }
-                parser_ring->tail = read_next;
+                // parser_ring->tail = read_next;
                 continue;
             }
 
             if (field_count == 3) // latitude field
             {
-                latitude_buffer[latitude_count] = parser_ring->buffer[parser_ring->tail];
-                latitude_count++;
+                // latitude_buffer[latitude_count] = parser_ring->buffer[parser_ring->tail];
+                // latitude_count++;
                 XOR_checksum ^= parser_ring->buffer[parser_ring->tail];
+                parser_pop(parser_ring, latitude_buffer, &latitude_count, read_next);
                 if (latitude_count == 9)
                 {
                     gps_t->latitude = strtod(latitude_buffer, NULL);
                     latitude_count = 0;
                 }
-                parser_ring->tail = read_next;
+                // parser_ring->tail = read_next;
                 continue;
             }
 
@@ -557,15 +564,16 @@ void initialized_parser(volatile PARSE_GPS_RING *parser_ring, GPS_t *gps_t)
 
             if (field_count == 5) // longitude
             {
-                longitude_buffer[longitude_count] = parser_ring->buffer[parser_ring->tail];
-                longitude_count++;
+                // longitude_buffer[longitude_count] = parser_ring->buffer[parser_ring->tail];
+                // longitude_count++;
                 XOR_checksum ^= parser_ring->buffer[parser_ring->tail];
+                parser_pop(parser_ring, longitude_buffer, &longitude_count, read_next);
                 if (longitude_count == 10)
                 {
                     gps_t->longitude = strtod(longitude_buffer, NULL);
                     longitude_count = 0;
                 }
-                parser_ring->tail = read_next;
+                // parser_ring->tail = read_next;
                 continue;
             }
 
@@ -593,10 +601,11 @@ void initialized_parser(volatile PARSE_GPS_RING *parser_ring, GPS_t *gps_t)
             {
                 if (msl_count < 10)
                 {
-                    msl[msl_count] = parser_ring->buffer[parser_ring->tail];
+                    // msl[msl_count] = parser_ring->buffer[parser_ring->tail];
                     XOR_checksum ^= parser_ring->buffer[parser_ring->tail];
-                    msl_count++;
-                    parser_ring->tail = read_next;
+                    parser_pop(parser_ring, msl, &msl_count, read_next);
+                    // msl_count++;
+                    // parser_ring->tail = read_next;
                     continue;
                 }
 
@@ -626,8 +635,8 @@ void initialized_parser(volatile PARSE_GPS_RING *parser_ring, GPS_t *gps_t)
 
             if (checksum_field == 1)
             {
-                checksum_buffer[checksum_count] = parser_ring->buffer[parser_ring->tail];
-                checksum_count++;
+                // checksum_buffer[checksum_count] = parser_ring->buffer[parser_ring->tail];
+                // checksum_count++;
                 if (checksum_count == 2)
                 {
                     uint32_t checksum = strtoul(checksum_buffer, NULL, 16);
@@ -643,7 +652,8 @@ void initialized_parser(volatile PARSE_GPS_RING *parser_ring, GPS_t *gps_t)
                     checksum_count = 0;
                     checksum_field = 0;
                 }
-                parser_ring->tail = read_next;
+                parser_pop(parser_ring, checksum_buffer, &checksum_count, read_next);
+                // parser_ring->tail = read_next;
                 continue;
             }
 
@@ -679,10 +689,11 @@ void initialized_parser(volatile PARSE_GPS_RING *parser_ring, GPS_t *gps_t)
             {
                 if (speed_count < 10)
                 {
-                    speed[speed_count] = parser_ring->buffer[parser_ring->tail];
+                    // speed[speed_count] = parser_ring->buffer[parser_ring->tail];
                     XOR_checksum ^= parser_ring->buffer[parser_ring->tail];
-                    speed_count++;
-                    parser_ring->tail = read_next;
+                    parser_pop(parser_ring, speed, &speed_count, read_next);
+                    // speed_count++;
+                    // parser_ring->tail = read_next;
                     continue;
                 }
 
@@ -693,24 +704,26 @@ void initialized_parser(volatile PARSE_GPS_RING *parser_ring, GPS_t *gps_t)
 
             if ((field_count == 9) && (set_speed == 0)) // when we are in this field, we know all the speed info is filled in, so we can put it into gps_t struct now
             {
-                course[course_count] = parser_ring->buffer[parser_ring->tail];
-                course_count++;
+                // course[course_count] = parser_ring->buffer[parser_ring->tail];
+                // course_count++;
                 gps_t->speed = strtod(speed, NULL);
                 speed_count = 0;
                 memset(speed, '\0', sizeof(speed));
                 set_speed = 1;
                 XOR_checksum ^= parser_ring->buffer[parser_ring->tail];
-                parser_ring->tail = read_next;
+                parser_pop(parser_ring, course, &course_count, read_next);
+                // parser_ring->tail = read_next;
                 continue;
             }
             else if ((field_count == 9) && (set_speed == 1))
             {
                 if (course_count < 10)
                 {
-                    speed[course_count] = parser_ring->buffer[parser_ring->tail];
+                    // speed[course_count] = parser_ring->buffer[parser_ring->tail];
                     XOR_checksum ^= parser_ring->buffer[parser_ring->tail];
-                    course_count++;
-                    parser_ring->tail = read_next;
+                    parser_pop(parser_ring, course, &course_count, read_next);
+                    // course_count++;
+                    // parser_ring->tail = read_next;
                     continue;
                 }
 
@@ -739,8 +752,8 @@ void initialized_parser(volatile PARSE_GPS_RING *parser_ring, GPS_t *gps_t)
 
             if (checksum_field == 1)
             {
-                checksum_buffer[checksum_count] = parser_ring->buffer[parser_ring->tail];
-                checksum_count++;
+                // checksum_buffer[checksum_count] = parser_ring->buffer[parser_ring->tail];
+                // checksum_count++;
                 if (checksum_count == 2)
                 {
                     uint32_t checksum = strtoul(checksum_buffer, NULL, 16);
@@ -756,7 +769,8 @@ void initialized_parser(volatile PARSE_GPS_RING *parser_ring, GPS_t *gps_t)
                     checksum_count = 0;
                     checksum_field = 0;
                 }
-                parser_ring->tail = read_next;
+                parser_pop(parser_ring, checksum_buffer, &checksum_count, read_next);
+                // parser_ring->tail = read_next;
                 continue;
             }
 
@@ -782,15 +796,15 @@ void initialized_parser(volatile PARSE_GPS_RING *parser_ring, GPS_t *gps_t)
 
 void print_gps(GPS_t *gps_t)
 {
-    printf("State: %d\n", gps_state);
-    printf("Time: %lf\n", gps_t->time);
-    printf("Latitude: %lf %c\n", gps_t->latitude, gps_t->N_S);
-    printf("Longitude: %lf %c\n", gps_t->longitude, gps_t->E_W);
-    printf("Fix: %d\n", gps_t->fix);
-    printf("Altitude: %lf %c\n", gps_t->msl, gps_t->msl_units);
-    printf("Checksum equal: %d\n", gps_t->checksum_equal);
-    printf("Course: %lf\n", gps_t->course);
-    printf("Speed: %lf\n", gps_t->speed);
+    // printf("State: %d\n", gps_state);
+    // printf("Time: %lf\n", gps_t->time);
+    // printf("Latitude: %lf %c\n", gps_t->latitude, gps_t->N_S);
+    // printf("Longitude: %lf %c\n", gps_t->longitude, gps_t->E_W);
+    // printf("Fix: %d\n", gps_t->fix);
+    // printf("Altitude: %lf %c\n", gps_t->msl, gps_t->msl_units);
+    // printf("Checksum equal: %d\n", gps_t->checksum_equal);
+    // printf("Course: %lf\n", gps_t->course);
+    // printf("Speed: %lf\n", gps_t->speed);
 }
 
 HAL_StatusTypeDef gps_send_cmd_dma(uint8_t *cmd, uint8_t length)
@@ -801,4 +815,12 @@ HAL_StatusTypeDef gps_send_cmd_dma(uint8_t *cmd, uint8_t length)
 HAL_StatusTypeDef gps_receive(volatile uint8_t *rx)
 {
     return HAL_UARTEx_ReceiveToIdle_DMA(&huart3, (uint8_t *)rx, RECEIVE_BUFFER_SIZE);
+}
+
+void change_baud(UART_HandleTypeDef *huart)
+{
+    // disable usart, write into brr to change baudrate, then reenable usart.
+    huart->Instance->CR1 &= ~(USART_CR1_UE);
+    huart->Instance->BRR = BRR(CLK, BAUD);
+    huart->Instance->CR1 |= USART_CR1_UE;
 }

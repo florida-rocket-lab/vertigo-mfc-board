@@ -13,6 +13,11 @@
 #define NACK1 0x20
 #define NACK2 0x40
 #define NACK3 0x80
+#define CLK 75000000U
+#define BAUD 57600U
+#define GPS_INIT_TIMEOUT_MS 5000
+
+#define BRR(_CLK_, _BAUD_) ((_CLK_) + ((_BAUD_) / 2) / (_BAUD_))
 
 extern UART_HandleTypeDef huart3;
 
@@ -103,6 +108,10 @@ GPS_STATE GPS_INIT();
 
 void initialized_parser(volatile PARSE_GPS_RING *parser_ring, GPS_t *gps_t);
 void uninitialized_parser(volatile PARSE_GPS_RING *parser_ring);
+
+void parser_pop(volatile PARSE_GPS_RING *parser_ring, char *buff, uint8_t *counter, uint16_t read_next);
+void receiver_pop(volatile PARSE_GPS_RING *parser_ring, volatile RECEIVE_GPS_RING *receiver_ring, uint16_t write_next, uint16_t read_next);
+void change_baud(UART_HandleTypeDef *huart);
 
 void print_gps(GPS_t *gps_t);
 
